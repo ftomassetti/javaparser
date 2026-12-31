@@ -42,9 +42,9 @@ commons-lang	TYPE	LambdaExpr	unsolved	1
 commons-lang	TYPE	LambdaExpr	wrong	59
 commons-lang	TYPE	LongLiteralExpr	ok	88
 commons-lang	TYPE	MethodCallExpr	exception	40
-commons-lang	TYPE	MethodCallExpr	ok	8658
+commons-lang	TYPE	MethodCallExpr	ok	8682
 commons-lang	TYPE	MethodCallExpr	unsolved	8
-commons-lang	TYPE	MethodCallExpr	wrong	95
+commons-lang	TYPE	MethodCallExpr	wrong	71
 commons-lang	TYPE	MethodReferenceExpr	exception	29
 commons-lang	TYPE	MethodReferenceExpr	ok	24
 commons-lang	TYPE	MethodReferenceExpr	unsolved	1
@@ -100,9 +100,8 @@ guava	TYPE	BooleanLiteralExpr	ok	1717
 guava	TYPE	CastExpr	ok	1411
 guava	TYPE	CastExpr	unsolved	1
 guava	TYPE	CharLiteralExpr	ok	249
-guava	TYPE	ClassExpr	ok	132
+guava	TYPE	ClassExpr	ok	154
 guava	TYPE	ClassExpr	unsolved	5
-guava	TYPE	ClassExpr	wrong	22
 guava	TYPE	ClassOrInterfaceType	n/a	124
 guava	TYPE	ClassOrInterfaceType	ok	50038
 guava	TYPE	ClassOrInterfaceType	unsolved	60
@@ -123,9 +122,9 @@ guava	TYPE	LambdaExpr	unsolved	11
 guava	TYPE	LambdaExpr	wrong	111
 guava	TYPE	LongLiteralExpr	ok	271
 guava	TYPE	MethodCallExpr	exception	109
-guava	TYPE	MethodCallExpr	ok	24367
+guava	TYPE	MethodCallExpr	ok	24388
 guava	TYPE	MethodCallExpr	unsolved	163
-guava	TYPE	MethodCallExpr	wrong	687
+guava	TYPE	MethodCallExpr	wrong	666
 guava	TYPE	MethodReferenceExpr	exception	24
 guava	TYPE	MethodReferenceExpr	ok	73
 guava	TYPE	MethodReferenceExpr	unsolved	1

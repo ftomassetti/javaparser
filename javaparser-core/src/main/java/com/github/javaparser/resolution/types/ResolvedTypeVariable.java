@@ -142,7 +142,7 @@ public class ResolvedTypeVariable implements ResolvedType {
     @Override
     public ResolvedType erasure() {
         if (typeParameter.isBounded()) {
-            return typeParameter.getBounds().get(0).getType();
+            return typeParameter.getBounds().get(0).getType().erasure();
         }
         return typeParameter.object();
     }
