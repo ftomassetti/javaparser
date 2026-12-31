@@ -545,8 +545,8 @@ public abstract class ResolvedReferenceType
                 throw new IllegalStateException();
             }
             for (int i = 0; i < typeParametersValues.size(); i++) {
-                ResolvedType thisParam = typeParametersValues.get(i);
-                ResolvedType otherParam = other.typeParametersValues().get(i);
+                ResolvedType thisParam = concrete(typeParametersValues.get(i));
+                ResolvedType otherParam = concrete(other.typeParametersValues().get(i));
                 if (!thisParam.equals(otherParam)) {
                     if (thisParam instanceof ResolvedWildcard) {
                         ResolvedWildcard thisParamAsWildcard = (ResolvedWildcard) thisParam;
@@ -604,6 +604,10 @@ public abstract class ResolvedReferenceType
     //
     // Private methods
     //
+    private static ResolvedType concrete(ResolvedType type) {
+        return type instanceof LazyType ? ((LazyType) type).getType() : type;
+    }
+
     /**
      * Whether {@code type} satisfies the bound of {@code typeVariable}. The answer is always negative when the type
      * variable does not have exactly one bound, or when this bound has type arguments: they may mention the type

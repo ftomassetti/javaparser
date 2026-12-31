@@ -23,16 +23,19 @@ package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.SymbolReference;
+import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -113,16 +116,30 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
 
     @Override
     public Optional<ResolvedReferenceType> getSuperClass() {
-        ResolvedReferenceTypeDeclaration superRRTD = superTypeDeclaration.asReferenceType();
-        if (superRRTD == null) {
-            return Optional.empty();
+        return Optional.of(getSuperType());
+    }
+
+    /**
+     * The class or interface that the anonymous class extends or implements, with the type arguments given to it.
+     * Limitation: the ones of a diamond are not inferred, and the type parameters stand for them.
+     */
+    private ResolvedReferenceType getSuperType() {
+        ClassOrInterfaceType superType = wrappedNode.getType();
+        if (superType.isUsingDiamondOperator()) {
+            return new ReferenceTypeImpl(superTypeDeclaration.asReferenceType());
         }
-        return Optional.of(new ReferenceTypeImpl(superRRTD));
+        // Lazy, so that a type argument that cannot be resolved does not hide the members of the supertype
+        List<ResolvedType> typeArguments = new ArrayList<>();
+        for (Type typeArgument : superType.getTypeArguments().orElseGet(NodeList::new)) {
+            typeArguments.add(new LazyType(v -> JavaParserFacade.get(typeSolver)
+                    .convert(typeArgument, new ObjectCreationContext(wrappedNode, typeSolver))));
+        }
+        return new ReferenceTypeImpl(superTypeDeclaration.asReferenceType(), typeArguments);
     }
 
     @Override
     public List<ResolvedReferenceType> getInterfaces() {
-        return superTypeDeclaration.asReferenceType().getAncestors().stream()
+        return getSuperType().getDirectAncestors().stream()
                 .filter(type -> type.getTypeDeclaration().isPresent())
                 .filter(type -> type.getTypeDeclaration().get().isInterface())
                 .collect(Collectors.toList());
@@ -149,7 +166,7 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
         getSuperClass().ifPresent(builder::add);
 
         // All all ancestors of the super type..?
-        builder.addAll(superTypeDeclaration.asReferenceType().getAncestors(acceptIncompleteList));
+        builder.addAll(getSuperType().getDirectAncestors(acceptIncompleteList));
 
         return builder.build();
     }
