@@ -340,6 +340,29 @@ class ConditionalExprTest extends AbstractResolutionTest {
                         + " void m() { accept(o -> add(o == null ? NULL : o)); } }"));
     }
 
+    @Test
+    void anIntConstantRepresentableInTheOtherTypeIsNarrowed() {
+        assertEquals("char", typeOfCharOr("1"));
+        assertEquals("char", typeOfCharOr("(2 << 3) + 1"));
+        assertEquals("char", typeOfCharOr("CONSTANT"));
+        assertEquals("char", typeOfCharOr("A.CONSTANT"));
+    }
+
+    @Test
+    void anotherIntIsNotNarrowed() {
+        assertEquals("int", typeOfCharOr("-1"));
+        assertEquals("int", typeOfCharOr("70000"));
+        assertEquals("int", typeOfCharOr("i"));
+        assertEquals("int", typeOfCharOr("notFinal"));
+        assertEquals("int", typeOfCharOr("Cycle.X"));
+    }
+
+    private static String typeOfCharOr(String other) {
+        return typeOfConditional("class A { static final int CONSTANT = 'b' + 1; static int notFinal = 1;"
+                + " void m(boolean b, char c, int i) { Object o = b ? c : " + other + "; } }"
+                + " class Cycle { static final int X = Cycle.Y; static final int Y = Cycle.X; }");
+    }
+
     private static String typeOfConditional(String code) {
         return StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)

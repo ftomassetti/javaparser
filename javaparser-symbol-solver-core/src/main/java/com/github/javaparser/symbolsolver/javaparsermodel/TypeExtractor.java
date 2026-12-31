@@ -60,6 +60,7 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
+import com.github.javaparser.symbolsolver.resolution.promotion.IntConstantExpression;
 import com.github.javaparser.symbolsolver.resolution.promotion.ReferenceConditionalExprHandler;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
@@ -250,6 +251,11 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         ResolvedType thenExpr = node.getThenExpr().accept(this, solveLambdas);
         ResolvedType elseExpr = node.getElseExpr().accept(this, solveLambdas);
 
+        if (isPromotedToInt(thenExpr, elseExpr, node.getElseExpr())
+                || isPromotedToInt(elseExpr, thenExpr, node.getThenExpr())) {
+            return ResolvedPrimitiveType.INT;
+        }
+
         ConditionalExprHandler rce = ConditionalExprResolver.getConditionExprHandler(thenExpr, elseExpr, typeSolver);
         if (rce instanceof ReferenceConditionalExprHandler) {
             // In an assignment or invocation context a reference conditional expression is a poly expression,
@@ -265,6 +271,23 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             // There is nothing to do because, for the moment, we want to run actual implementation
         }
         return node.getThenExpr().accept(this, solveLambdas);
+    }
+
+    /**
+     * Whether a conditional expression with an operand of type byte, short or char, or of the corresponding boxed type,
+     * has type int because the other operand is an int that is not a constant representable in that type (JLS §15.25).
+     */
+    private boolean isPromotedToInt(ResolvedType type, ResolvedType otherType, Expression other) {
+        if (!otherType.equals(ResolvedPrimitiveType.INT)) {
+            return false;
+        }
+        ResolvedType unboxed = type.isReferenceType() && type.asReferenceType().isUnboxable()
+                ? type.asReferenceType().toUnboxedType().get()
+                : type;
+        return unboxed.isPrimitive()
+                && unboxed.asPrimitive()
+                        .in(ResolvedPrimitiveType.BYTE, ResolvedPrimitiveType.SHORT, ResolvedPrimitiveType.CHAR)
+                && !new IntConstantExpression(facade).isRepresentableIn(unboxed.asPrimitive(), other);
     }
 
     /**
