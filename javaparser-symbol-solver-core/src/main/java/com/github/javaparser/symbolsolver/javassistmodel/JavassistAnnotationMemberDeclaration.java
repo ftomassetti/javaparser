@@ -24,9 +24,6 @@ package com.github.javaparser.symbolsolver.javassistmodel;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedAnnotationMemberDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedType;
 import java.util.HashMap;
 import java.util.Map;
@@ -97,20 +94,17 @@ public class JavassistAnnotationMemberDeclaration implements ResolvedAnnotationM
     @Override
     public ResolvedType getType() {
         try {
-            String descriptor = annotationMember.getMethodInfo().getDescriptor();
-            SignatureAttribute.MethodSignature signature = SignatureAttribute.toMethodSignature(descriptor);
-            SymbolReference<ResolvedReferenceTypeDeclaration> returnType =
-                    typeSolver.tryToSolveType(signature.getReturnType().jvmTypeName());
-            if (returnType.isSolved()) {
-                return new ReferenceTypeImpl(returnType.getCorrespondingDeclaration());
-            }
+            String genericSignature = annotationMember.getGenericSignature();
+            String signature = genericSignature != null
+                    ? genericSignature
+                    : annotationMember.getMethodInfo().getDescriptor();
+            // the type of an annotation element mentions no type variable, so there is no declaration to look into
+            return JavassistUtils.signatureTypeToType(
+                    SignatureAttribute.toMethodSignature(signature).getReturnType(), typeSolver, null);
         } catch (BadBytecode e) {
             // We don't expect this to happen, but we handle it anyway.
             throw new IllegalStateException("An invalid descriptor was received from JavaAssist.", e);
         }
-        throw new UnsupportedOperationException(String.format(
-                "Obtaining the type of the annotation member %s is not supported yet.",
-                annotationMember.getLongName()));
     }
 
     @Override
