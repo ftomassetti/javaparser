@@ -28,9 +28,11 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.resolution.declarations.AssociableToAST;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclarationTest;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import java.util.Optional;
@@ -66,6 +68,38 @@ class JavaParserFieldDeclarationTest implements ResolvedFieldDeclarationTest {
         ResolvedFieldDeclaration rfd =
                 new JavaParserFieldDeclaration(fieldDeclaration.getVariable(0), reflectionTypeSolver);
         assertFalse(rfd.isVolatile());
+    }
+
+    @Test
+    void theDeclaringTypeOfAFieldOfAnAnonymousClassIsTheAnonymousClass() {
+        CompilationUnit compilationUnit =
+                StaticJavaParser.parse("class A { Object o = new Object() { int counter; }; }");
+        ObjectCreationExpr anonymousClass =
+                compilationUnit.findFirst(ObjectCreationExpr.class).get();
+        FieldDeclaration fieldDeclaration =
+                anonymousClass.findFirst(FieldDeclaration.class).get();
+        ResolvedFieldDeclaration rfd =
+                new JavaParserFieldDeclaration(fieldDeclaration.getVariable(0), new ReflectionTypeSolver());
+
+        ResolvedTypeDeclaration declaringType = rfd.declaringType();
+
+        assertInstanceOf(JavaParserAnonymousClassDeclaration.class, declaringType);
+        assertEquals(Optional.of(anonymousClass), declaringType.toAst());
+    }
+
+    @Test
+    void theDeclaringTypeOfAFieldOfAClassNestedInAnAnonymousClassIsTheNestedClass() {
+        CompilationUnit compilationUnit =
+                StaticJavaParser.parse("class A { Object o = new Object() { class B { int counter; } }; }");
+        FieldDeclaration fieldDeclaration = compilationUnit
+                .findFirst(
+                        FieldDeclaration.class,
+                        f -> f.getVariable(0).getNameAsString().equals("counter"))
+                .get();
+        ResolvedFieldDeclaration rfd =
+                new JavaParserFieldDeclaration(fieldDeclaration.getVariable(0), new ReflectionTypeSolver());
+
+        assertEquals("B", rfd.declaringType().getName());
     }
 
     //
