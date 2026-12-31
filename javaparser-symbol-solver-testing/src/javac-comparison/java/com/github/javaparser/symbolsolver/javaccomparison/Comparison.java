@@ -160,22 +160,39 @@ final class Comparison {
                 javacByFile.computeIfAbsent(fact.file, k -> new ArrayList<>()).add(fact);
             }
         }
+        List<NodeFact> nodes = new ArrayList<>();
         try (BufferedReader r = Files.newBufferedReader(javaParserFacts, StandardCharsets.UTF_8)) {
             for (String line = r.readLine(); line != null; line = r.readLine()) {
-                NodeFact fact = NodeFact.parse(line);
-                compare(
-                        project,
-                        fact,
-                        javacByPosition.get(fact.position()),
-                        javacByFile.getOrDefault(fact.file, Collections.emptyList()));
+                nodes.add(NodeFact.parse(line));
             }
+        }
+        // The nodes are in pre-order: going backwards, the nodes of the same kind already seen at the
+        // same position are the ones nested in the node, as String[] in String[][].
+        Map<String, Integer> seenAtPositionWithKind = new HashMap<>();
+        int[] nestedTwins = new int[nodes.size()];
+        for (int i = nodes.size() - 1; i >= 0; i--) {
+            String positionAndKind = nodes.get(i).position() + nodes.get(i).kind;
+            nestedTwins[i] = seenAtPositionWithKind.merge(positionAndKind, 1, Integer::sum) - 1;
+        }
+        for (int i = 0; i < nodes.size(); i++) {
+            NodeFact fact = nodes.get(i);
+            compare(
+                    project,
+                    fact,
+                    nestedTwins[i],
+                    javacByPosition.get(fact.position()),
+                    javacByFile.getOrDefault(fact.file, Collections.emptyList()));
         }
     }
 
-    private void compare(String project, NodeFact node, List<NodeFact> samePosition, List<NodeFact> javacInFile) {
+    /**
+     * @param nestedTwins how many nodes of the same kind and at the same position are nested in the node
+     */
+    private void compare(
+            String project, NodeFact node, int nestedTwins, List<NodeFact> samePosition, List<NodeFact> javacInFile) {
         NodeFact javac;
         if (samePosition != null) {
-            javac = partner(node, samePosition);
+            javac = partner(node, nestedTwins, samePosition);
             // several javac trees at the same position and none of the expected kind: the outermost
             if (javac == null) {
                 javac = samePosition.get(0);
@@ -218,18 +235,21 @@ final class Comparison {
         }
     }
 
-    /** Among the javac trees at the same position, the one of the kind expected for this node. */
-    private static NodeFact partner(NodeFact node, List<NodeFact> samePosition) {
+    /**
+     * Among the javac trees at the same position, the one of the kind expected for this node. When several
+     * trees have that kind, the nodes and the trees are paired from the innermost outwards.
+     */
+    private static NodeFact partner(NodeFact node, int nestedTwins, List<NodeFact> samePosition) {
         for (String kind : PARTNERS.getOrDefault(node.kind, Collections.emptyList())) {
-            NodeFact found = null;
             // javac writes its trees in pre-order: with the same position, the last one is the innermost
+            List<NodeFact> candidates = new ArrayList<>();
             for (NodeFact candidate : samePosition) {
                 if (candidate.kind.equals(kind)) {
-                    found = candidate;
+                    candidates.add(candidate);
                 }
             }
-            if (found != null) {
-                return found;
+            if (!candidates.isEmpty()) {
+                return candidates.get(Math.max(0, candidates.size() - 1 - nestedTwins));
             }
         }
         return null;
