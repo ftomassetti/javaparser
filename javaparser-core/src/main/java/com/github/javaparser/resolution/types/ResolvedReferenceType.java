@@ -332,15 +332,17 @@ public abstract class ResolvedReferenceType
 
     /**
      * The type of the field could be different from the one in the corresponding FieldDeclaration because
-     * type variables would be solved.
+     * type variables would be solved. On a raw type, a field that is not static has the erasure of its type (JLS §4.8).
      */
     public Optional<ResolvedType> getFieldType(String name) {
         if (!typeDeclaration.hasField(name)) {
             return Optional.empty();
         }
-        ResolvedType type = typeDeclaration.getField(name).getType();
-        type = useThisTypeParametersOnTheGivenType(type);
-        return Optional.of(type);
+        ResolvedFieldDeclaration field = typeDeclaration.getField(name);
+        return Optional.of(
+                isRawType() && !field.isStatic()
+                        ? field.getType().erasure()
+                        : useThisTypeParametersOnTheGivenType(field.getType()));
     }
 
     /**

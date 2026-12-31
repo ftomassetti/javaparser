@@ -92,6 +92,16 @@ class TypeParameterSubstitutionTest extends AbstractResolutionTest {
         assertEquals("Base<V, K>", typeOfFirstFieldAccess(code));
     }
 
+    @Test
+    void theFieldOfARawTypeIsErased() {
+        String code =
+                "import java.util.*; class Box<T extends Number> { T value; List<T> list; static List<String> names;"
+                        + " void m(Box raw) { Object o = %s; } }";
+        assertEquals("java.lang.Number", typeOfFirstFieldAccess(String.format(code, "raw.value")));
+        assertEquals("java.util.List", typeOfFirstFieldAccess(String.format(code, "raw.list")));
+        assertEquals("java.util.List<java.lang.String>", typeOfFirstFieldAccess(String.format(code, "raw.names")));
+    }
+
     private static String typeOfFirstFieldAccess(String code) {
         return StaticJavaParser.parse(code)
                 .findFirst(FieldAccessExpr.class)
