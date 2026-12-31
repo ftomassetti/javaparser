@@ -10,8 +10,7 @@ commons-lang	CALL	MethodReferenceExpr	unsolved	27
 commons-lang	CALL	MethodReferenceExpr	wrong	1
 commons-lang	CALL	ObjectCreationExpr	n/a	9
 commons-lang	CALL	ObjectCreationExpr	ok	942
-commons-lang	NAME	FieldAccessExpr	ok	2033
-commons-lang	NAME	FieldAccessExpr	unsolved	19
+commons-lang	NAME	FieldAccessExpr	ok	2052
 commons-lang	NAME	NameExpr	ok	24312
 commons-lang	TYPE	ArrayAccessExpr	ok	688
 commons-lang	TYPE	ArrayCreationExpr	ok	101
@@ -76,8 +75,7 @@ guava	CALL	ObjectCreationExpr	ok	2798
 guava	CALL	ObjectCreationExpr	unsolved	2
 guava	CALL	ObjectCreationExpr	wrong	47
 guava	NAME	FieldAccessExpr	n/a	40
-guava	NAME	FieldAccessExpr	ok	4454
-guava	NAME	FieldAccessExpr	unsolved	59
+guava	NAME	FieldAccessExpr	ok	4513
 guava	NAME	FieldAccessExpr	wrong	2
 guava	NAME	NameExpr	n/a	22
 guava	NAME	NameExpr	ok	49459
