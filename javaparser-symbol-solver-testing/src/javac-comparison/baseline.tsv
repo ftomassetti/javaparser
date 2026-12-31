@@ -110,8 +110,8 @@ guava	TYPE	ConditionalExpr	wrong	4
 guava	TYPE	DoubleLiteralExpr	ok	106
 guava	TYPE	EnclosedExpr	ok	1547
 guava	TYPE	FieldAccessExpr	n/a	40
-guava	TYPE	FieldAccessExpr	ok	4511
-guava	TYPE	FieldAccessExpr	wrong	4
+guava	TYPE	FieldAccessExpr	ok	4513
+guava	TYPE	FieldAccessExpr	wrong	2
 guava	TYPE	InstanceOfExpr	ok	629
 guava	TYPE	IntegerLiteralExpr	ok	6769
 guava	TYPE	LambdaExpr	exception	32
