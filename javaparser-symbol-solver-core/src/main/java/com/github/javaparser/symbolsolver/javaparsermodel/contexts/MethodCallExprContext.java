@@ -27,7 +27,9 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
+import com.github.javaparser.ast.body.EnumConstantDeclaration;
 import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.RecordDeclaration;
 import com.github.javaparser.ast.expr.EnclosedExpr;
@@ -186,7 +188,9 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                 || parent instanceof EnumDeclaration
                 || parent instanceof CompilationUnit
                 || (parent instanceof ObjectCreationExpr
-                        && ((ObjectCreationExpr) parent).getAnonymousClassBody().isPresent())) {
+                        && ((ObjectCreationExpr) parent).getAnonymousClassBody().isPresent())
+                // a member of the class body of an enum constant: its arguments are outside that class
+                || (parent instanceof EnumConstantDeclaration && node instanceof BodyDeclaration)) {
             return parent;
         }
         return enclosingTypeOf(parent);

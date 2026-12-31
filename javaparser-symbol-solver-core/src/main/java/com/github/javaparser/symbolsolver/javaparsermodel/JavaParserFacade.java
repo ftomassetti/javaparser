@@ -997,6 +997,9 @@ public class JavaParserFacade {
         if (node instanceof ObjectCreationExpr) {
             return new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) node, typeSolver);
         }
+        if (node instanceof EnumConstantDeclaration) {
+            return new JavaParserAnonymousClassDeclaration((EnumConstantDeclaration) node, typeSolver);
+        }
         throw new IllegalArgumentException();
     }
 
@@ -1027,7 +1030,13 @@ public class JavaParserFacade {
                     new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) node, typeSolver);
             return new ReferenceTypeImpl(anonymousDeclaration);
         }
-        return getTypeOfThisIn(demandParentNode(node));
+        Node parent = demandParentNode(node);
+        if (parent instanceof EnumConstantDeclaration && node instanceof BodyDeclaration) {
+            // in the class body of an enum constant, not in its arguments
+            return new ReferenceTypeImpl(
+                    new JavaParserAnonymousClassDeclaration((EnumConstantDeclaration) parent, typeSolver));
+        }
+        return getTypeOfThisIn(parent);
     }
 
     public ResolvedReferenceTypeDeclaration getTypeDeclaration(TypeDeclaration<?> typeDeclaration) {
