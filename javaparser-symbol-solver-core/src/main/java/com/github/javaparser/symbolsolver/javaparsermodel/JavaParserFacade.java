@@ -962,35 +962,23 @@ public class JavaParserFacade {
     }
 
     /**
-     * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
-     * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
+     * The declaration of the class or interface with the given name, simple or qualified, that encloses the node, as
+     * in {@code MyClass.this} (JLS §15.8.4). An anonymous class has no name, so it is never the one denoted.
      */
-    protected Node findContainingTypeDeclOrObjectCreationExpr(Node node, String className) {
-        Node parent = node;
-        boolean detachFlag = false;
-        while (true) {
-            parent = demandParentNode(parent);
-            if (parent instanceof BodyDeclaration) {
-                if (parent instanceof TypeDeclaration
-                        && ((TypeDeclaration<?>) parent)
-                                .getFullyQualifiedName()
-                                .orElse("")
-                                .endsWith(className)) {
-                    return parent;
-                }
-                detachFlag = true;
-            }
-            if (parent instanceof ObjectCreationExpr
-                    && ((ObjectCreationExpr) parent)
-                            .getType()
-                            .getName()
-                            .asString()
-                            .equals(className)) {
-                if (detachFlag) {
-                    return parent;
-                }
-            }
+    protected TypeDeclaration<?> findContainingTypeDecl(Node node, String className) {
+        TypeDeclaration<?> parent = findContainingTypeDecl(node);
+        while (!isNamed(parent, className)) {
+            parent = findContainingTypeDecl(parent);
         }
+        return parent;
+    }
+
+    private static boolean isNamed(TypeDeclaration<?> type, String name) {
+        // a local class has a simple name only
+        return type.getNameAsString().equals(name)
+                || type.getFullyQualifiedName()
+                        .filter(qualifiedName -> qualifiedName.equals(name) || qualifiedName.endsWith("." + name))
+                        .isPresent();
     }
 
     /**
