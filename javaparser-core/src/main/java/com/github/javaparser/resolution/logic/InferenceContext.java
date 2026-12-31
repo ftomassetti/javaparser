@@ -40,7 +40,7 @@ public class InferenceContext {
 
     private List<InferenceVariableType> inferenceVariableTypes = new ArrayList<>();
 
-    private Map<String, InferenceVariableType> inferenceVariableTypeMap = new HashMap<>();
+    private Map<String, InferenceVariableType> inferenceVariableTypeMap = new LinkedHashMap<>();
 
     public InferenceContext(TypeSolver typeSolver) {
         this.typeSolver = typeSolver;

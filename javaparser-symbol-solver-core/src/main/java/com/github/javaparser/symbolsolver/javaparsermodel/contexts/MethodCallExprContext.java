@@ -126,7 +126,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
         }
 
         // we can replace the parameter types from the scope into the typeParametersValues
-        Map<ResolvedTypeParameterDeclaration, ResolvedType> inferredTypes = new HashMap<>();
+        Map<ResolvedTypeParameterDeclaration, ResolvedType> inferredTypes = new LinkedHashMap<>();
         for (int i = 0; i < argumentsTypes.size(); i++) {
             // by replacing types I can also find new equivalences
             // for example if I replace T=U with String because I know that T=String I can derive that also U equal
@@ -274,7 +274,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
             // In our example Stream.T equal to String, so the R (and the result of the call to collect) is
             // List<? super String>
 
-            Map<ResolvedTypeParameterDeclaration, ResolvedType> derivedValues = new HashMap<>();
+            Map<ResolvedTypeParameterDeclaration, ResolvedType> derivedValues = new LinkedHashMap<>();
             for (int i = 0; i < methodUsage.getParamTypes().size(); i++) {
                 ResolvedParameterDeclaration parameter =
                         methodUsage.getDeclaration().getParam(i);
@@ -364,7 +364,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                 ? methodUsage.getDeclaration().getNumberOfParams() - 1
                 : methodUsage.getDeclaration().getNumberOfParams();
 
-        Map<ResolvedTypeParameterDeclaration, ResolvedType> polyDerivedValues = new HashMap<>();
+        Map<ResolvedTypeParameterDeclaration, ResolvedType> polyDerivedValues = new LinkedHashMap<>();
 
         for (int i = 0; i < Math.min(paramCount, Math.min(argumentsTypes.size(), callArgs.size())); i++) {
             // Identify poly-expression arguments directly from the AST: in solveMethodAsUsage,
@@ -459,7 +459,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     }
 
     private MethodUsage resolveMethodTypeParameters(MethodUsage methodUsage, List<ResolvedType> actualParamTypes) {
-        Map<ResolvedTypeParameterDeclaration, ResolvedType> matchedTypeParameters = new HashMap<>();
+        Map<ResolvedTypeParameterDeclaration, ResolvedType> matchedTypeParameters = new LinkedHashMap<>();
 
         if (methodUsage.getDeclaration().hasVariadicParameter()) {
             if (actualParamTypes.size() == methodUsage.getDeclaration().getNumberOfParams()) {
@@ -597,7 +597,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
      */
     private Map<String, Set<ResolvedType>> groupResolvedTypeByTypeVariable(
             Map<ResolvedTypeParameterDeclaration, ResolvedType> typeParameters) {
-        Map<String, Set<ResolvedType>> resolvedTypesByTypeVariable = new HashMap<>();
+        Map<String, Set<ResolvedType>> resolvedTypesByTypeVariable = new LinkedHashMap<>();
         for (ResolvedTypeParameterDeclaration tp : typeParameters.keySet()) {
             String typeParameterName = tp.getName();
             boolean alreadyCollected = resolvedTypesByTypeVariable.keySet().contains(typeParameterName);
@@ -618,14 +618,14 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                 .filter(resolvedTypeParameterDeclaration ->
                         resolvedTypeParameterDeclaration.getName().equals(typeVariableName))
                 .map(resolvedTypeParameterDeclaration -> typeParameters.get(resolvedTypeParameterDeclaration))
-                .collect(Collectors.toSet());
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /*
      * Reduce all set of resolved type with LUB
      */
     private Map<String, ResolvedType> reduceResolvedTypesByTypeVariable(Map<String, Set<ResolvedType>> typeParameters) {
-        Map<String, ResolvedType> reducedResolvedTypesList = new HashMap<>();
+        Map<String, ResolvedType> reducedResolvedTypesList = new LinkedHashMap<>();
         for (String typeParameterName : typeParameters.keySet()) {
             ResolvedType type = reduceResolvedTypesWithLub(typeParameters.get(typeParameterName));
             reducedResolvedTypesList.put(typeParameterName, type);
