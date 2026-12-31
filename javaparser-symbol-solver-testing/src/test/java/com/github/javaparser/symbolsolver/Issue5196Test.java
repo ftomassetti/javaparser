@@ -25,7 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.symbolsolver.resolution.AbstractResolutionTest;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -214,7 +213,6 @@ class Issue5196Test extends AbstractResolutionTest {
         assertEquals("java.lang.String", typeOf("Example.ofArrays(co2, ss)"));
     }
 
-    @Disabled("The invocation is not yet inferred together with its lambdas")
     @Test
     void lambdaParameterAsArgument() {
         assertEquals("java.util.stream.Stream<java.lang.Integer>", typeOf("li.stream().map(x -> id(x))"));

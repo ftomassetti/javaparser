@@ -547,7 +547,7 @@ class ContextTest extends AbstractSymbolResolutionTest {
         ResolvedType typeOfLambdaExpr = JavaParserFacade.get(typeSolver).getType(lambdaExpr);
 
         assertEquals(
-                "java.util.function.Predicate<? super com.github.javaparser.ast.body.TypeDeclaration>",
+                "java.util.function.Predicate<com.github.javaparser.ast.body.TypeDeclaration>",
                 typeOfLambdaExpr.describe());
     }
 

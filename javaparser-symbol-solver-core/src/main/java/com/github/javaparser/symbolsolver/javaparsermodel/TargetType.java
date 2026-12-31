@@ -48,11 +48,11 @@ import java.util.stream.Stream;
  * Finds the target type of an expression: the type that the context of the expression expects (JLS §5). The type
  * of a poly expression (JLS §15.2) depends on it.
  */
-class TargetType {
+public class TargetType {
 
     private final JavaParserFacade facade;
 
-    TargetType(JavaParserFacade facade) {
+    public TargetType(JavaParserFacade facade) {
         this.facade = facade;
     }
 
@@ -82,6 +82,9 @@ class TargetType {
      *     operand of a conditional expression that is
      */
     Optional<ResolvedType> inAssignmentContext(Expression expression) {
+        if (!expression.getParentNode().isPresent()) {
+            return Optional.empty();
+        }
         Node parent = demandParentNode(expression);
         if (isParenthesesOrConditionalAround(parent, expression)) {
             return inAssignmentContext((Expression) parent);
@@ -110,6 +113,9 @@ class TargetType {
      * the enclosing invocation.
      */
     boolean isArgumentOrResultOfLambda(Expression expression) {
+        if (!expression.getParentNode().isPresent()) {
+            return false;
+        }
         Node parent = demandParentNode(expression);
         if (isParenthesesOrConditionalAround(parent, expression)) {
             return isArgumentOrResultOfLambda((Expression) parent);
@@ -127,6 +133,47 @@ class TargetType {
         }
         return parent instanceof NodeWithArguments
                 && ((NodeWithArguments<?>) parent).getArguments().contains(expression);
+    }
+
+    /**
+     * The method call whose inference decides the type of this one: the call it is an argument of, or the call
+     * with a lambda argument that returns it.
+     */
+    Optional<MethodCallExpr> enclosingInvocation(MethodCallExpr call) {
+        Optional<Node> parent = parentOutsideParentheses(call);
+        Optional<Node> argument = Optional.of(call);
+        boolean isResultOfExpressionLambda = parent.filter(ExpressionStmt.class::isInstance)
+                .flatMap(Node::getParentNode)
+                .filter(LambdaExpr.class::isInstance)
+                .isPresent();
+        if (isResultOfExpressionLambda) {
+            argument = parent.flatMap(Node::getParentNode);
+        } else if (parent.filter(ReturnStmt.class::isInstance).isPresent()) {
+            argument = parent.get()
+                    .findAncestor(node -> node instanceof MethodDeclaration || node instanceof LambdaExpr, Node.class)
+                    .filter(LambdaExpr.class::isInstance);
+        } else {
+            argument = argument.flatMap(TargetType::outermostParentheses);
+        }
+        Optional<Node> lambdaOrCall = argument.flatMap(TargetType::outermostParentheses);
+        return lambdaOrCall
+                .flatMap(Node::getParentNode)
+                .filter(MethodCallExpr.class::isInstance)
+                .map(MethodCallExpr.class::cast)
+                .filter(enclosing -> enclosing.getArguments().contains(lambdaOrCall.get()));
+    }
+
+    /** The node, or the outermost parenthesized expression that only contains it. */
+    private static Optional<Node> outermostParentheses(Node node) {
+        Node outermost = node;
+        while (outermost.getParentNode().filter(EnclosedExpr.class::isInstance).isPresent()) {
+            outermost = outermost.getParentNode().get();
+        }
+        return Optional.of(outermost);
+    }
+
+    private static Optional<Node> parentOutsideParentheses(Node node) {
+        return outermostParentheses(node).flatMap(Node::getParentNode);
     }
 
     private static boolean isParenthesesOrConditionalAround(Node parent, Expression expression) {
@@ -163,11 +210,12 @@ class TargetType {
     }
 
     /**
-     * The type of a parameter of the method as a member of the type the method is invoked on: the type parameters
-     * of the class or interface that declares the method are replaced by the type arguments of the receiver. A
-     * wildcard stays as it is, because the solver has no capture conversion (JLS §5.1.10).
+     * The type that a method call is invoked on, as a parameterization of the type that declares the method
+     * (JLS §15.12.3): a supertype of the type of the scope, or of the enclosing class when there is no scope.
+     *
+     * @return empty for a method of an enclosing class
      */
-    ResolvedType asMemberOfReceiver(ResolvedType type, ResolvedMethodDeclaration method, MethodCallExpr call) {
+    public Optional<ResolvedReferenceType> receiverOf(ResolvedMethodDeclaration method, MethodCallExpr call) {
         ResolvedType receiver =
                 call.getScope().isPresent() ? facade.getType(call.getScope().get()) : facade.getTypeOfThisIn(call);
         String declaringType = method.declaringType().getQualifiedName();
@@ -177,20 +225,30 @@ class TargetType {
                     .filter(supertype -> supertype.getQualifiedName().equals(declaringType))
                     .findFirst();
             if (parameterization.isPresent()) {
-                return parameterization.get().isRawType()
-                        ? type.erasure()
-                        : TypeHelper.replaceVariables(
-                                type, variable -> valueOfTypeParameter(variable, parameterization.get()));
+                return parameterization;
             }
         }
-        // a method of an enclosing class: its type parameters are in scope
-        return type;
+        return Optional.empty();
     }
 
     /**
-     * @return the type argument that the parameterized type gives to the type variable, when the variable is a
-     *     type parameter of its class or interface, and the variable itself otherwise
+     * A type that appears in the declaration of a member, as it is for a parameterization of the type that
+     * declares the member: with the type arguments in place of the type parameters, or erased for a raw type.
      */
+    public static ResolvedType asMemberOf(ResolvedType type, ResolvedReferenceType parameterization) {
+        return parameterization.isRawType()
+                ? type.erasure()
+                : TypeHelper.replaceVariables(type, variable -> valueOfTypeParameter(variable, parameterization));
+    }
+
+    /** A type that appears in the declaration of a method, as it is for the type the method is invoked on. */
+    public ResolvedType asMemberOfReceiver(ResolvedType type, ResolvedMethodDeclaration method, MethodCallExpr call) {
+        // a method of an enclosing class has no receiver here: its type parameters are in scope
+        return receiverOf(method, call)
+                .map(receiver -> asMemberOf(type, receiver))
+                .orElse(type);
+    }
+
     private static ResolvedType valueOfTypeParameter(ResolvedType variable, ResolvedReferenceType parameterized) {
         if (!variable.isTypeVariable()) {
             return variable;
