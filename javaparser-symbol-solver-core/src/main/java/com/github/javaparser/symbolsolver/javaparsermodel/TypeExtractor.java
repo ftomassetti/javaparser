@@ -30,6 +30,7 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.EnumConstantDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
@@ -56,6 +57,7 @@ import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
@@ -663,15 +665,36 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             throw new UnsolvedSymbolException(className);
         }
 
-        ResolvedTypeDeclaration typeOfNode =
-                facade.getTypeDeclaration(facade.findContainingTypeDeclOrObjectCreationExpr(node));
+        Node containingType = facade.findContainingTypeDeclOrObjectCreationExpr(node);
+        ResolvedReferenceTypeDeclaration typeOfNode = facade.getTypeDeclaration(containingType);
         if (typeOfNode instanceof ResolvedClassDeclaration) {
             // TODO: Maybe include a presence check? e.g. in the case of `java.lang.Object` there will be no superclass.
             return ((ResolvedClassDeclaration) typeOfNode)
                     .getSuperClass()
                     .orElseThrow(() -> new RuntimeException("super class unexpectedly empty"));
         }
+        if (typeOfNode.isEnum()) {
+            if (isInBodyOfEnumConstant(node, containingType)) {
+                // JLS 8.9.1: the body of an enum constant is an anonymous class that extends the enum
+                return new ReferenceTypeImpl(typeOfNode);
+            }
+            // JLS 8.9: the superclass of an enum E is Enum<E>
+            return typeOfNode.getAncestors().stream()
+                    .filter(ResolvedReferenceType::isJavaLangEnum)
+                    .findFirst()
+                    .orElseThrow(() -> new UnsolvedSymbolException(Enum.class.getCanonicalName()));
+        }
         throw new UnsupportedOperationException(node.getClass().getCanonicalName());
+    }
+
+    /**
+     * @param containingType the closest type declaration or anonymous class that contains the node
+     * @return true if the node is in the body of an enum constant of that type, and not in a type declared there
+     */
+    private static boolean isInBodyOfEnumConstant(Node node, Node containingType) {
+        return node.findAncestor(EnumConstantDeclaration.class)
+                .filter(constant -> constant.getParentNode().orElse(null) == containingType)
+                .isPresent();
     }
 
     @Override
