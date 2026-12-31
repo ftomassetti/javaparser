@@ -107,6 +107,13 @@ public class BoundSet {
                 .collect(Collectors.toList());
     }
 
+    /** Whether the bounds give the variable an instantiation or a proper lower bound. */
+    public boolean hasInstantiationOrProperLowerBound(InferenceVariable inferenceVariable) {
+        return bounds.stream()
+                .anyMatch(bound -> bound.isAnInstantiationFor(inferenceVariable)
+                        || bound.isProperLowerBoundFor(inferenceVariable).isPresent());
+    }
+
     ///
     /// Incorporation (JLS §18.3)
     ///
