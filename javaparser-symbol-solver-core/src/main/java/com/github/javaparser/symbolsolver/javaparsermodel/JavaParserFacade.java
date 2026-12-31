@@ -43,6 +43,7 @@ import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedWildcard;
@@ -875,18 +876,32 @@ public class JavaParserFacade {
         // * Otherwise, if either operand is of type long, the other is converted to long.
         // * Otherwise, both operands are converted to type int.
 
-        boolean isLeftNumeric = leftType.isPrimitive() && leftType.asPrimitive().isNumeric();
+        // Both promotions, and the logical operators on booleans (JLS 15.22.2), unbox their operands first (JLS 5.1.8).
+        ResolvedType leftOperand = unboxed(leftType);
+        ResolvedType rightOperand = unboxed(rightType);
+
+        boolean isLeftNumeric =
+                leftOperand.isPrimitive() && leftOperand.asPrimitive().isNumeric();
         boolean isRightNumeric =
-                rightType.isPrimitive() && rightType.asPrimitive().isNumeric();
+                rightOperand.isPrimitive() && rightOperand.asPrimitive().isNumeric();
 
         if (isLeftNumeric && isRightNumeric) {
-            return leftType.asPrimitive().bnp(rightType.asPrimitive());
+            return leftOperand.asPrimitive().bnp(rightOperand.asPrimitive());
+        }
+        if (leftOperand.equals(ResolvedPrimitiveType.BOOLEAN) && rightOperand.equals(ResolvedPrimitiveType.BOOLEAN)) {
+            return ResolvedPrimitiveType.BOOLEAN;
         }
 
         if (rightType.isAssignableBy(leftType)) {
             return rightType;
         }
         return leftType;
+    }
+
+    private static ResolvedType unboxed(ResolvedType type) {
+        return type.isReferenceType() && type.asReferenceType().isUnboxable()
+                ? type.asReferenceType().toUnboxedType().get()
+                : type;
     }
 
     /**
