@@ -22,6 +22,7 @@ package com.github.javaparser.symbolsolver.resolution.promotion;
 
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
+import com.github.javaparser.resolution.types.ResolvedCapturedType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
 
@@ -76,6 +77,13 @@ public class ConditionalExprResolver {
         }
         if (type.isWildcard() && type.asWildcard().isExtends()) {
             return type.asWildcard().getBoundedType();
+        }
+        // a captured type whose bound is Boolean or a numeric type is unboxed as its bound
+        if (type instanceof ResolvedCapturedType) {
+            ResolvedType bound = ((ResolvedCapturedType) type).getUpperBound();
+            if (TYPE_BOOLEAN.isAssignableBy(bound) || bound.isNumericType()) {
+                return bound;
+            }
         }
         return type;
     }

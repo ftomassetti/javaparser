@@ -29,6 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.AssignExpr;
+import com.github.javaparser.ast.expr.FieldAccessExpr;
+import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.types.ResolvedCapturedType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
@@ -151,6 +154,73 @@ class CaptureConversionTest extends AbstractResolutionTest {
         ResolvedType lower = capturedArgument("lower", 0);
         assertTrue(lower.isAssignableBy(typeOfField("integer")));
         assertFalse(lower.isAssignableBy(typeOfField("number")));
+    }
+
+    @Test
+    void theTypeOfAVariableIsCaptured() {
+        // names (JLS §6.5.6), field accesses (JLS §15.11.1) and array accesses (JLS §15.10.3)
+        String code = "import java.util.*; class A { List<? extends Number> f; List<? extends Number>[] array;"
+                + " void m(A a) { %s; } }";
+        for (String expression : new String[] {"f", "a.f", "this.f", "array[0]"}) {
+            String call = String.format(code, expression + ".size()");
+            ResolvedType type = parse(call)
+                    .findFirst(MethodCallExpr.class)
+                    .get()
+                    .getScope()
+                    .get()
+                    .calculateResolvedType();
+            assertEquals("java.util.List<? extends java.lang.Number>", type.describe());
+            assertTrue(type.asReferenceType().typeParametersValues().get(0) instanceof ResolvedCapturedType);
+        }
+    }
+
+    @Test
+    void theTargetOfAnAssignmentIsNotCaptured() {
+        AssignExpr assignment = parse("import java.util.*; class A { List<?> f; void m(List<String> p) { (f) = p; } }")
+                .findFirst(AssignExpr.class)
+                .get();
+        ResolvedType target = assignment.getTarget().calculateResolvedType();
+        assertTrue(target.asReferenceType().typeParametersValues().get(0).isWildcard());
+        assertTrue(target.isAssignableBy(assignment.getValue().calculateResolvedType()));
+        ResolvedType typeOfAssignment = assignment.calculateResolvedType();
+        assertFalse(
+                typeOfAssignment.asReferenceType().typeParametersValues().get(0).isWildcard());
+    }
+
+    @Test
+    void theTypeOfAMemberOfAWildcardParameterizedReceiverIsTheCapturedVariable() {
+        // javac: the type of p.v is the capture of ? extends T, not the T of the class around
+        String code = "class Pair<T> { T v; void m(Pair<? extends T> p) { Object o = p.v; } }";
+        ResolvedType type = parse(code).findFirst(FieldAccessExpr.class).get().calculateResolvedType();
+        assertTrue(type instanceof ResolvedCapturedType);
+        assertEquals("? extends T", type.describe());
+    }
+
+    @Test
+    void aFieldOfTheUpperBoundOfACapturedVariableCanBeAccessed() {
+        String code = "import java.util.*; class Pair { String v;"
+                + " void m(List<? extends Pair> l) { Object o = l.get(0).v; } }";
+        assertEquals(
+                "java.lang.String",
+                parse(code)
+                        .findFirst(FieldAccessExpr.class)
+                        .get()
+                        .calculateResolvedType()
+                        .describe());
+    }
+
+    @Test
+    void capturedArgumentsAreAcceptedByAParameterOfTheLowerBound() {
+        // R apply(T1 a) of F<? super T, ?> takes the capture of ? extends T
+        String code = "import java.util.*; interface F<T1, R> { R apply(T1 a); }"
+                + " class A<T> { void m(Iterator<? extends T> i, F<? super T, String> f) { f.apply(i.next()); } }";
+        assertEquals(
+                "java.lang.String",
+                parse(code)
+                        .findFirst(MethodCallExpr.class)
+                        .get()
+                        .calculateResolvedType()
+                        .describe());
     }
 
     private void assertSameAfterCapture(String field) {

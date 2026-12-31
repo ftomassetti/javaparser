@@ -22,7 +22,6 @@ package com.github.javaparser.resolution.logic;
 
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
 import java.util.*;
@@ -46,17 +45,17 @@ public class InferenceContext {
         this.typeSolver = typeSolver;
     }
 
-    private InferenceVariableType inferenceVariableTypeForTp(ResolvedTypeParameterDeclaration tp) {
+    private InferenceVariableType inferenceVariableTypeForTp(ResolvedTypeVariable typeVariable) {
         // The key must identify the type parameter *declaration*, not just its name: two distinct
         // type variables that happen to share a name (e.g. the U of Stream.reduce(U, BiFunction<U,
         // ? super T, U>, BinaryOperator<U>) and the U of BiFunction<T, U, R>) would otherwise be
         // unified into a single inference variable and accumulate contradictory bounds.
-        String key = tp.getQualifiedName();
+        String key = typeVariable.asTypeParameter().getQualifiedName();
         if (!inferenceVariableTypeMap.containsKey(key)) {
             InferenceVariableType inferenceVariableType =
                     new InferenceVariableType(nextInferenceVariableId++, typeSolver);
             inferenceVariableTypes.add(inferenceVariableType);
-            inferenceVariableType.setCorrespondingTp(tp);
+            inferenceVariableType.setCorrespondingTypeVariable(typeVariable);
             inferenceVariableTypeMap.put(key, inferenceVariableType);
         }
         return inferenceVariableTypeMap.get(key);
@@ -223,7 +222,7 @@ public class InferenceContext {
             return type;
         }
         if (type.isTypeVariable()) {
-            return inferenceVariableTypeForTp(type.asTypeParameter());
+            return inferenceVariableTypeForTp(type.asTypeVariable());
         }
         if (type.isReferenceType()) {
             return type.asReferenceType().transformTypeParameters(tp -> placeInferenceVariables(tp));

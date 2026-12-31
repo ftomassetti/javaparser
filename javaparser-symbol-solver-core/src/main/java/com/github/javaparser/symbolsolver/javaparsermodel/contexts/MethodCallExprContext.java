@@ -580,7 +580,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     private ResolvedType applyInferredTypes(
             ResolvedType type, Map<ResolvedTypeParameterDeclaration, ResolvedType> inferredTypes) {
         for (ResolvedTypeParameterDeclaration tp : inferredTypes.keySet()) {
-            type = type.replaceTypeVariables(tp, inferredTypes.get(tp), inferredTypes);
+            type = type.replaceTypeVariables(tp, inferredTypes.get(tp));
         }
         return type;
     }

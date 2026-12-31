@@ -55,6 +55,7 @@ import com.github.javaparser.resolution.model.typesystem.NullType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
+import com.github.javaparser.resolution.types.ResolvedCapturedType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
@@ -125,7 +126,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
     public ResolvedType visit(ArrayAccessExpr node, Boolean solveLambdas) {
         ResolvedType arrayUsageType = node.getName().accept(this, solveLambdas);
         if (arrayUsageType.isArray()) {
-            return ((ResolvedArrayType) arrayUsageType).getComponentType();
+            return typeOfVariable(node, arrayUsageType.asArrayType().getComponentType());
         }
         return arrayUsageType;
     }
@@ -180,7 +181,22 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(AssignExpr node, Boolean solveLambdas) {
-        return node.getTarget().accept(this, solveLambdas);
+        return node.getTarget().accept(this, solveLambdas).capture();
+    }
+
+    /**
+     * The type of an expression that denotes a variable is the type of the variable after capture conversion
+     * (JLS §6.5.6, §15.10.3, §15.11.1), except on the left-hand side of an assignment, where the value assigned must
+     * be compatible with the type of the variable itself (JLS §15.26).
+     */
+    private static ResolvedType typeOfVariable(Expression expression, ResolvedType typeOfVariable) {
+        return isTargetOfAssignment(expression) ? typeOfVariable : typeOfVariable.capture();
+    }
+
+    private static boolean isTargetOfAssignment(Expression expression) {
+        Node parent = demandParentNode(expression, IS_NOT_ENCLOSED_EXPR);
+        return parent instanceof AssignExpr
+                && EXCLUDE_ENCLOSED_EXPR.apply(((AssignExpr) parent).getTarget()) == expression;
     }
 
     @Override
@@ -307,7 +323,8 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             return parentType.asEnum().getEnumConstant(node.getName().getId()).getType();
         }
         if (parentType.hasField(node.getName().getId())) {
-            return parentType.getField(node.getName().getId()).getType();
+            return typeOfVariable(
+                    node, parentType.getField(node.getName().getId()).getType());
         }
         if (parentType.hasInternalType(node.getName().getId())) {
             return new ReferenceTypeImpl(
@@ -360,7 +377,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             }
         }
         if (value.isPresent()) {
-            return value.get().getType();
+            return typeOfVariable(node, value.get().getType());
         }
         throw new UnsolvedSymbolException(node.getName().getId());
     }
@@ -444,7 +461,13 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             if (argumentType instanceof LambdaArgumentTypePlaceholder) {
                 return Optional.empty();
             }
-            argumentTypes.add(argumentType);
+            // javac checks the upper bound of the type of an argument instead of the type itself (JDK-6391995)
+            argumentTypes.add(
+                    argumentType instanceof ResolvedCapturedType
+                            ? ((ResolvedCapturedType) argumentType)
+                                    .getUpperBound()
+                                    .capture()
+                            : argumentType);
         }
         UnaryOperator<ResolvedType> asMemberOfReceiver = method.isStatic()
                 ? UnaryOperator.identity()
@@ -465,7 +488,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         if (!value.isPresent()) {
             throw new UnsolvedSymbolException("Solving " + node, node.getName().getId());
         }
-        return value.get().getType();
+        return typeOfVariable(node, value.get().getType());
     }
 
     @Override
@@ -492,7 +515,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             // JLS 15.13 - ExpressionName :: [TypeArguments] Identifier
             Optional<Value> value = createSolver().solveSymbolAsValue(nameWithScope, node);
             if (value.isPresent()) {
-                return value.get().getType();
+                return value.get().getType().capture();
             }
 
             throw new UnsolvedSymbolException(
@@ -771,7 +794,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         }
         if (parentNode instanceof AssignExpr) {
             AssignExpr assExpr = (AssignExpr) parentNode;
-            ResolvedType result = assExpr.calculateResolvedType();
+            ResolvedType result = facade.getType(assExpr.getTarget());
 
             if (solveLambdas) {
                 result = resolveLambda(node, result);
@@ -1013,7 +1036,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         // functional interface type of the left-hand side.
         if (parentNode instanceof AssignExpr) {
             AssignExpr assExpr = (AssignExpr) parentNode;
-            return assExpr.calculateResolvedType();
+            return facade.getType(assExpr.getTarget());
         }
         // A method/constructor reference in a return statement satisfies the return type of the
         // nearest enclosing method declaration.  If a LambdaExpr is encountered first, the context

@@ -150,17 +150,17 @@ class Issue5196Test extends AbstractResolutionTest {
         assertEquals("java.lang.Integer", typeOf("max(null, ci)"));
     }
 
-    // javac gives the captured type of the wildcard, whose lower bound is Integer
+    // The captured type of the wildcard, as for javac
     @Test
-    void lowerBoundOfALowerBoundedWildcard() {
-        assertEquals("java.lang.Integer", typeOf("Example.max(null, cs)"));
-        assertEquals("java.lang.Integer", typeOf("max(null, cs)"));
+    void capturedTypeOfALowerBoundedWildcard() {
+        assertEquals("? super java.lang.Integer", typeOf("Example.max(null, cs)"));
+        assertEquals("? super java.lang.Integer", typeOf("max(null, cs)"));
     }
 
     @Test
-    void elementOfALowerBoundedWildcardIsAnObject() {
-        assertEquals("java.lang.Object", typeOf("Example.first(ls, null)"));
-        assertEquals("java.lang.Object", typeOf("first(ls, i)"));
+    void elementOfALowerBoundedWildcardIsItsCapturedType() {
+        assertEquals("? super java.lang.Integer", typeOf("Example.first(ls, null)"));
+        assertEquals("? super java.lang.Integer", typeOf("first(ls, i)"));
     }
 
     @Test
@@ -197,9 +197,9 @@ class Issue5196Test extends AbstractResolutionTest {
     }
 
     @Test
-    void upperBoundOfAnUpperBoundedWildcard() {
-        assertEquals("java.lang.Number", typeOf("Example.max(null, cn)"));
-        assertEquals("java.lang.Number", typeOf("max(null, cn)"));
+    void capturedTypeOfAnUpperBoundedWildcard() {
+        assertEquals("? extends java.lang.Number", typeOf("Example.max(null, cn)"));
+        assertEquals("? extends java.lang.Number", typeOf("max(null, cn)"));
     }
 
     @Test
