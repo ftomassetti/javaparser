@@ -266,4 +266,21 @@ public class ReflectionEnumDeclaration extends AbstractTypeDeclaration
     public List<ResolvedConstructorDeclaration> getConstructors() {
         return reflectionClassAdapter.getConstructors();
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        ReflectionEnumDeclaration that = (ReflectionEnumDeclaration) o;
+        return clazz.getName().equals(that.clazz.getName());
+    }
+
+    @Override
+    public int hashCode() {
+        return clazz.getName().hashCode();
+    }
 }
