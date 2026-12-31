@@ -21,7 +21,6 @@
 package com.github.javaparser.symbolsolver.resolution.promotion;
 
 import com.github.javaparser.ast.expr.ConditionalExpr;
-import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
@@ -30,7 +29,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /*
  * Numeric conditional expressions are standalone expressions (§15.2).
@@ -178,37 +176,15 @@ public class NumericConditionalExprHandler implements ConditionalExprHandler {
     }
 
     private boolean isThenExprAnIntConstantRepresentableIn(ResolvedPrimitiveType type) {
-        return conditional != null && isIntConstantRepresentableIn(thenExpr, conditional.getThenExpr(), type);
+        return conditional != null
+                && new IntegralConstantEvaluator(typeSolver)
+                        .isIntConstantRepresentableIn(thenExpr, conditional.getThenExpr(), type);
     }
 
     private boolean isElseExprAnIntConstantRepresentableIn(ResolvedPrimitiveType type) {
-        return conditional != null && isIntConstantRepresentableIn(elseExpr, conditional.getElseExpr(), type);
-    }
-
-    /**
-     * @param type byte, short or char
-     * @return true if the operand is a constant expression of type int whose value is representable in the type
-     */
-    private boolean isIntConstantRepresentableIn(
-            ResolvedType typeOfOperand, Expression operand, ResolvedPrimitiveType type) {
-        if (!ResolvedPrimitiveType.INT.equals(typeOfOperand)) {
-            return false;
-        }
-        Optional<Integer> value = new IntegralConstantEvaluator(typeSolver).evaluate(operand);
-        return value.isPresent() && isRepresentableIn(value.get(), type);
-    }
-
-    private static boolean isRepresentableIn(int value, ResolvedPrimitiveType type) {
-        switch (type) {
-            case BYTE:
-                return Byte.MIN_VALUE <= value && value <= Byte.MAX_VALUE;
-            case SHORT:
-                return Short.MIN_VALUE <= value && value <= Short.MAX_VALUE;
-            case CHAR:
-                return Character.MIN_VALUE <= value && value <= Character.MAX_VALUE;
-            default:
-                throw new IllegalArgumentException(type.describe());
-        }
+        return conditional != null
+                && new IntegralConstantEvaluator(typeSolver)
+                        .isIntConstantRepresentableIn(elseExpr, conditional.getElseExpr(), type);
     }
 
     /*

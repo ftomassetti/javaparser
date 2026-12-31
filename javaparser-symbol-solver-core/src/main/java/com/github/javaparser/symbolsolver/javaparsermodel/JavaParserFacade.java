@@ -40,7 +40,6 @@ import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
@@ -52,11 +51,13 @@ import com.github.javaparser.resolution.types.ResolvedWildcard;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.LambdaExprContext;
+import com.github.javaparser.symbolsolver.javaparsermodel.contexts.MethodCallExprContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.MethodReferenceExprContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
+import com.github.javaparser.symbolsolver.resolution.typeinference.MethodChoice;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.github.javaparser.utils.Log;
 import java.util.*;
@@ -374,19 +375,33 @@ public class JavaParserFacade {
     /**
      * Given a method call find out to which method declaration it corresponds.
      */
+    /**
+     * The method that the call invokes: it is chosen among the member methods with the name of the call, as in
+     * JLS §15.12.2 ({@link MethodChoice}).
+     *
+     * @param solveLambdas not used: the bodies of the lambdas do not take part in the choice
+     */
     public SymbolReference<ResolvedMethodDeclaration> solve(MethodCallExpr methodCallExpr, boolean solveLambdas) {
-        List<ResolvedType> argumentTypes = new LinkedList<>();
-        List<LambdaArgumentTypePlaceholder> placeholders = new LinkedList<>();
-
-        solveArguments(methodCallExpr, methodCallExpr.getArguments(), solveLambdas, argumentTypes, placeholders);
-
-        SymbolReference<ResolvedMethodDeclaration> res = JavaParserFactory.getContext(methodCallExpr, typeSolver)
-                .solveMethod(methodCallExpr.getName().getId(), argumentTypes, false);
-        for (LambdaArgumentTypePlaceholder placeholder : placeholders) {
-            placeholder.setMethod(res);
+        if (methodCallExpr.containsData(METHOD_OF_CALL)) {
+            return methodCallExpr.getData(METHOD_OF_CALL);
         }
-        return res;
+        MethodCallExprContext context =
+                (MethodCallExprContext) JavaParserFactory.getContext(methodCallExpr, typeSolver);
+        SymbolReference<ResolvedMethodDeclaration> method = new MethodChoice(typeSolver)
+                .of(methodCallExpr, context.candidateMethods())
+                // On an array, Object.clone() stands for the clone() method of the array type (JLS §10.7)
+                .map(chosen -> methodCallExpr.hasScope()
+                        ? ArrayCloneMethodDeclaration.forReceiver(
+                                chosen, () -> getType(methodCallExpr.getScope().get()))
+                        : chosen)
+                .map(SymbolReference::solved)
+                .orElseGet(SymbolReference::unsolved);
+        methodCallExpr.setData(METHOD_OF_CALL, method);
+        return method;
     }
+
+    private static final DataKey<SymbolReference<ResolvedMethodDeclaration>> METHOD_OF_CALL =
+            new DataKey<SymbolReference<ResolvedMethodDeclaration>>() {};
 
     /**
      * Given a method reference find out to which method declaration it corresponds.
@@ -654,6 +669,11 @@ public class JavaParserFacade {
      * type and not a variable (JLS §15.13). A type is looked up first, as for the type of the scope in
      * {@link TypeExtractor#visit(TypeExpr, Boolean)}.
      */
+    public boolean hasTypeBeforeColons(MethodReferenceExpr methodReference) {
+        Expression scope = methodReference.getScope();
+        return scope.isTypeExpr() && isTypeName(scope.asTypeExpr().getType());
+    }
+
     private boolean isTypeName(Type scope) {
         // Only a class type can be written like a variable: int[] is always a type
         return !scope.isClassOrInterfaceType()
@@ -679,177 +699,84 @@ public class JavaParserFacade {
         return type;
     }
 
+    /** The member methods of the type to search of a method reference that have its name (JLS §15.13.1). */
+    public List<ResolvedMethodDeclaration> memberMethodsOf(MethodReferenceExpr methodReferenceExpr) {
+        String name = methodReferenceExpr.getIdentifier();
+        return getMethodsOfScopeType(getTypeToSearch(methodReferenceExpr)).stream()
+                .filter(method -> method.getName().equals(name))
+                .map(MethodUsage::getDeclaration)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * The method that a method reference denotes, for a function type with parameters of the given types.
+     *
+     * @throws UnsolvedSymbolException when the type to search has no member method with that name
+     * @throws UnsupportedOperationException when none of them is applicable
+     * @see #findMethodUsage(MethodReferenceExpr, List)
+     */
     public MethodUsage toMethodUsage(MethodReferenceExpr methodReferenceExpr, List<ResolvedType> paramTypes) {
-        // JLS §15.13.1: "A method reference expression consists of a ReferenceType or Primary,
-        // followed by :: and a method name."
-        // We need to evaluate the scope to determine what we're referencing.
-        Expression scope = methodReferenceExpr.getScope();
-        ResolvedType typeOfScope = getTypeToSearch(methodReferenceExpr);
+        return findMethodUsage(methodReferenceExpr, paramTypes).orElseThrow(() -> {
+            String name = methodReferenceExpr.getIdentifier();
+            ResolvedType typeToSearch = getTypeToSearch(methodReferenceExpr);
+            boolean hasMember = getMethodsOfScopeType(typeToSearch).stream()
+                    .anyMatch(method -> method.getName().equals(name));
+            return hasMember
+                    ? new UnsupportedOperationException("Unable to resolve method reference " + methodReferenceExpr
+                            + " with param types " + paramTypes)
+                    : new UnsolvedSymbolException("Cannot find method '" + name + "' in type " + typeToSearch);
+        });
+    }
 
-        // MethodReference:
-        //   ExpressionName :: [TypeArguments] Identifier
-        //   Primary :: [TypeArguments] Identifier
-        //   ReferenceType :: [TypeArguments] Identifier
-        //   super :: [TypeArguments] Identifier
-        //   TypeName . super :: [TypeArguments] Identifier
-        //   ClassType :: [TypeArguments] new
-        //   ArrayType :: new
-        //
-        // Unsupported scope types are rejected by findReceiverTypes() in getMethodsOfScopeType().
-
-        // JLS §15.12.2.1: "Identify Potentially Applicable Methods"
-        // "The class or interface determined by compile-time step 1 (§15.12.1) is searched
-        // for all member methods that are potentially applicable to this method invocation."
-        //
-        // getAllMethodsAsUsages() returns member methods (declared and inherited) with the scope type's
-        // arguments already substituted, so e.g. Class<Sub>::cast reports Sub rather than the type
-        // variable T. This lets poly inference for pipelines like list.stream().map(Sub.class::cast)
-        // refine Stream<Base> to Stream<Sub> without any consumer-side compensation (see #4989, #5080).
-        Set<MethodUsage> allMethods = getMethodsOfScopeType(typeOfScope);
-        String methodName = methodReferenceExpr.getIdentifier();
-
-        // Filter methods by name.
-        List<MethodUsage> candidateMethods =
-                allMethods.stream().filter(m -> m.getName().equals(methodName)).collect(Collectors.toList());
-
-        if (candidateMethods.isEmpty()) {
-            throw new UnsolvedSymbolException("Cannot find method '" + methodName + "' in type " + typeOfScope);
+    /**
+     * The compile-time declaration of a method reference (JLS §15.13.1), for a function type with parameters of
+     * types P1, ..., Pn. It is chosen as for a method invocation ({@link MethodChoice}) among the member methods of
+     * the type to search with the name of the reference.
+     * <ul>
+     * <li>{@code Primary :: name}: the arguments have the types P1, ..., Pn and the method is not static.</li>
+     * <li>{@code ReferenceType :: name}: a first search with P1, ..., Pn for a static method, then a second one
+     * with P2, ..., Pn for a method that is not static, invoked on P1.</li>
+     * </ul>
+     *
+     * @return the method as a member of the type to search, or empty when no method is applicable
+     */
+    public Optional<MethodUsage> findMethodUsage(
+            MethodReferenceExpr methodReferenceExpr, List<ResolvedType> paramTypes) {
+        ResolvedType typeToSearch = getTypeToSearch(methodReferenceExpr);
+        String name = methodReferenceExpr.getIdentifier();
+        Map<Boolean, List<MethodUsage>> candidatesByStatic = getMethodsOfScopeType(typeToSearch).stream()
+                .filter(method -> method.getName().equals(name))
+                .collect(Collectors.partitioningBy(
+                        method -> method.getDeclaration().isStatic()));
+        List<MethodUsage> staticMethods = candidatesByStatic.get(true);
+        List<MethodUsage> instanceMethods = candidatesByStatic.get(false);
+        Collection<ResolvedReferenceType> receiverTypes = findReceiverTypes(typeToSearch);
+        boolean hasTypeBeforeColons = hasTypeBeforeColons(methodReferenceExpr);
+        if (!hasTypeBeforeColons) {
+            return chooseUsage(instanceMethods, paramTypes, receiverTypes);
         }
-
-        // JLS §15.13.1: Method references have different forms based on their scope:
-        //
-        // Form 1: ReferenceType :: [TypeArguments] Identifier
-        //   Example: String::length, Integer::parseInt
-        //   Two possible interpretations:
-        //   a) Static method: All function type parameters map to method parameters
-        //      Example: Integer::parseInt with Function<String,Integer>
-        //               → parseInt(String) is static, paramTypes = [String]
-        //               → ALL paramTypes go to method parameters: [String]
-        //
-        //   b) Unbound instance method: First function type parameter is the receiver type
-        //      Example: String::length with Function<String,Integer>
-        //               → length() is instance, paramTypes = [String] where String is receiver
-        //               → ONLY remaining paramTypes go to method parameters: []
-        //
-        // Form 2: Primary :: [TypeArguments] Identifier
-        //   Example: foo::convert where foo is an expression
-        //   Only instance methods (bound to the Primary expression result)
-        //   ALL function type parameters map to method parameters
-        //   Example: foo::convert with Function<Integer,String>
-        //            → convert(int) is instance, paramTypes = [Integer]
-        //            → ALL paramTypes go to method parameters: [Integer]
-        //            → The receiver is foo (already bound at reference creation time)
-        Optional<MethodUsage> result;
-
-        if (scope.isTypeExpr() && isTypeName(scope.asTypeExpr().getType())) {
-            // JLS §15.13.1: "If the method reference expression has the form ReferenceType ::
-            // [TypeArguments] Identifier, the potentially applicable methods are:"
-            //
-            // This is FORM 1: The scope is a type name (e.g., String, Integer, Foo)
-            //
-            // Two distinct cases must be tried:
-            // Case 1a: Static method - all paramTypes are method parameters
-            // Case 1b: Unbound instance method - first paramType is receiver, rest are method parameters
-
-            // CASE 1a: Try static methods first
-            // JLS §15.13.1: For static methods, "the arity of m is k, and the type of each
-            // parameter matches the corresponding parameter type of the function type"
-            // This means: ALL paramTypes map to method parameters
-            List<MethodUsage> staticMethods = candidateMethods.stream()
-                    .filter(m -> m.getDeclaration().isStatic())
-                    .collect(Collectors.toList());
-
-            if (!staticMethods.isEmpty()) {
-                // JLS §15.12.2: Apply the method resolution process (phases 1-3)
-                // Pass ALL paramTypes because they all map to method parameters
-                result = MethodResolutionLogic.findMostApplicableUsage(
-                        staticMethods, methodName, paramTypes, typeSolver);
-
-                if (result.isPresent()) {
-                    return result.get();
-                }
-            }
-
-            // CASE 1b: Try unbound instance methods
-            // JLS §15.13.1: For unbound instance methods with ReferenceType scope:
-            // "The arity of m is n, where m has n formal parameters and the function type has n+1 parameter types"
-            // This means: First paramType is the receiver type, remaining paramTypes are method parameters
-            if (!paramTypes.isEmpty()) {
-                List<MethodUsage> instanceMethods = candidateMethods.stream()
-                        .filter(m -> !m.getDeclaration().isStatic())
-                        .collect(Collectors.toList());
-
-                if (!instanceMethods.isEmpty()) {
-                    // Split paramTypes: first is receiver, rest are method parameters
-                    // Example: Function<String, Integer> has paramTypes = [String, Integer]
-                    //          For String::concat, first param (String) is receiver
-                    //          Remaining params ([Integer]) go to method parameters
-                    List<ResolvedType> methodParams = paramTypes.subList(1, paramTypes.size());
-
-                    // JLS §15.12.2.2-4: Apply phases 1-3 of method resolution
-                    // Pass only the method parameters (excluding receiver type)
-                    result = MethodResolutionLogic.findMostApplicableUsage(
-                            instanceMethods, methodName, methodParams, typeSolver);
-
-                    if (result.isPresent()) {
-                        return result.get();
-                    }
-                }
-            }
-        } else {
-            // JLS §15.13.1: "If the method reference expression has the form
-            // Primary :: [TypeArguments] Identifier"
-            //
-            // This is FORM 2: The scope is an expression (e.g., foo, myString, System.out)
-            //
-            // CRITICAL: In this form, the expression is evaluated and becomes the BOUND RECEIVER
-            // at method reference creation time, not at invocation time.
-            //
-            // "The potentially applicable methods are the member methods of the type
-            // of the Primary that are not static"
-            //
-            // For bound instance methods: ALL functional interface parameters map to method parameters
-            // The receiver is NOT part of paramTypes - it's already bound to the expression result
-            //
-            // Example from failing test:
-            //   Foo foo = new Foo();
-            //   Optional<Integer> priority = Optional.of(4);
-            //   priority.map(foo::convert).orElse("0");
-            //
-            // Analysis:
-            //   - scope = foo (a Primary expression, not a type)
-            //   - foo is evaluated → becomes bound receiver
-            //   - map() expects Function<Integer, String>
-            //   - paramTypes = [Integer] (from Function's parameter type)
-            //   - convert(int) signature: takes 1 parameter
-            //   - ALL paramTypes [Integer] go to method parameters
-            //   - Match: convert(int) with [Integer] ✓
-            List<MethodUsage> instanceMethods = candidateMethods.stream()
-                    .filter(m -> !m.getDeclaration().isStatic())
-                    .collect(Collectors.toList());
-
-            if (instanceMethods.isEmpty()) {
-                throw new UnsolvedSymbolException("No non-static methods named '" + methodName + "' found in type "
-                        + typeOfScope + " (method reference with expression scope must reference instance methods)");
-            }
-
-            // JLS §15.12.2.2-4: Apply the three-phase method resolution
-            // IMPORTANT: Pass ALL paramTypes - they ALL go to method parameters
-            // The receiver (foo) is already bound and is NOT part of paramTypes
-            result = MethodResolutionLogic.findMostApplicableUsage(instanceMethods, methodName, paramTypes, typeSolver);
-
-            if (result.isPresent()) {
-                return result.get();
-            }
+        Optional<MethodUsage> staticMethod = chooseUsage(staticMethods, paramTypes, receiverTypes);
+        if (staticMethod.isPresent() || paramTypes.isEmpty()) {
+            return staticMethod;
         }
+        // The method is invoked on P1. For a raw type before ::, P1 gives the type arguments (§15.13.1)
+        ResolvedType P1 = paramTypes.get(0);
+        boolean isReceiver = !P1.isPrimitive() && !P1.isNull() && !P1.isVoid();
+        return chooseUsage(
+                instanceMethods,
+                paramTypes.subList(1, paramTypes.size()),
+                isReceiver ? findReceiverTypes(P1) : receiverTypes);
+    }
 
-        // JLS §15.12.2.5: "Choosing the Most Specific Method"
-        // If we cannot find a most specific method, the reference is ambiguous or no applicable method exists
-        throw new UnsupportedOperationException(
-                "Unable to resolve method reference " + methodReferenceExpr + " with param types "
-                        + paramTypes + ". Candidates found: "
-                        + candidateMethods.size() + " method(s) named '"
-                        + methodName + "' in type " + typeOfScope);
+    private Optional<MethodUsage> chooseUsage(
+            List<MethodUsage> candidates,
+            List<ResolvedType> argumentTypes,
+            Collection<ResolvedReferenceType> receiverTypes) {
+        List<ResolvedMethodDeclaration> declarations =
+                candidates.stream().map(MethodUsage::getDeclaration).collect(Collectors.toList());
+        return new MethodChoice(typeSolver)
+                .of(argumentTypes, receiverTypes, declarations)
+                .map(chosen -> candidates.get(declarations.indexOf(chosen)));
     }
 
     protected ResolvedType getBinaryTypeConcrete(

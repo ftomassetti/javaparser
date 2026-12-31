@@ -22,6 +22,7 @@
 package com.github.javaparser.symbolsolver.resolution.javaparser.declarations;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.ast.CompilationUnit;
@@ -49,7 +50,8 @@ class JavaParserTypeParameterResolutionTest extends AbstractResolutionTest {
         MethodDeclaration containingMethod = Navigator.demandMethod(classDecl, containingMethodName);
         MethodCallExpr bar = Navigator.findMethodCall(containingMethod, "apply").get();
 
-        assertTrue(javaParserFacade.solve(bar).isSolved());
+        // javac rejects both calls: Transform<Integer, Long> is not a Transform<? super Items<Integer>, Output>
+        assertFalse(javaParserFacade.solve(bar).isSolved());
     }
 
     @Test

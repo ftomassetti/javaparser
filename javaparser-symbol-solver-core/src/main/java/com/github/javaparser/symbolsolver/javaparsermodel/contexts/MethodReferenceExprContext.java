@@ -28,13 +28,10 @@ import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclarat
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.AccessControl;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
 import com.github.javaparser.symbolsolver.resolution.typeinference.FunctionType;
 import java.util.*;
 
@@ -64,43 +61,10 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
         }
 
         argumentsTypes.addAll(inferArgumentTypes());
-
-        Collection<ResolvedReferenceType> receiverTypes = findReceiverTypes(Optional.of(wrappedNode.getScope()));
-        Collection<ResolvedReferenceTypeDeclaration> rrtds = toTypeDeclarations(receiverTypes);
-
-        for (ResolvedReferenceTypeDeclaration rrtd : rrtds) {
-            SymbolReference<ResolvedMethodDeclaration> firstResAttempt =
-                    MethodResolutionLogic.solveMethodInType(rrtd, name, argumentsTypes, false);
-            // The declarations of an interface look up the methods of Object too, the protected ones included
-            if (firstResAttempt.isSolved()
-                    && JavaParserFacade.isMemberOfReceivers(
-                            firstResAttempt.getCorrespondingDeclaration(), receiverTypes)) {
-                return toMemberOfScope(firstResAttempt);
-            }
-            // With a type before ::, the first parameter of the function type may be the receiver
-            List<ResolvedType> withoutReceiver = argumentsTypes.isEmpty()
-                    ? Collections.emptyList()
-                    : argumentsTypes.subList(RECEIVER_AND_FIRST_ARGUMENT, argumentsTypes.size());
-            SymbolReference<ResolvedMethodDeclaration> secondResAttempt =
-                    MethodResolutionLogic.solveMethodInType(rrtd, name, withoutReceiver, false);
-            if (secondResAttempt.isSolved()
-                    && JavaParserFacade.isMemberOfReceivers(
-                            secondResAttempt.getCorrespondingDeclaration(), receiverTypes)) {
-                return toMemberOfScope(secondResAttempt);
-            }
-        }
-
-        return SymbolReference.unsolved();
-    }
-
-    /**
-     * On an array, {@code Object.clone()} stands for the clone() method of the array type (JLS 10.7).
-     */
-    private SymbolReference<ResolvedMethodDeclaration> toMemberOfScope(
-            SymbolReference<ResolvedMethodDeclaration> solved) {
-        return SymbolReference.solved(ArrayCloneMethodDeclaration.forReceiver(
-                solved.getCorrespondingDeclaration(),
-                () -> JavaParserFacade.get(typeSolver).getType(wrappedNode.getScope())));
+        return JavaParserFacade.get(typeSolver)
+                .findMethodUsage(wrappedNode, argumentsTypes)
+                .map(method -> SymbolReference.solved(method.getDeclaration()))
+                .orElseGet(SymbolReference::unsolved);
     }
 
     /**
