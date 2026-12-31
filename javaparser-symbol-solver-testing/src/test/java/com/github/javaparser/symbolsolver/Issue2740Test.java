@@ -40,7 +40,8 @@ public class Issue2740Test extends AbstractResolutionTest {
                 + "    \n"
                 + "    void m() {\n"
                 + "        new Consumer<String>() {\n"
-                + "            private ArrayList<Integer> t = new ArrayList<>();\n"
+                // the list takes strings: with ArrayList<Integer> javac rejects the call t.add(s)
+                + "            private ArrayList<String> t = new ArrayList<>();\n"
                 + "            @Override\n"
                 + "            public void accept(String s) {\n"
                 + "                t.add(s);\n"

@@ -28,6 +28,7 @@ import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithName;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import java.util.List;
 import java.util.Optional;
@@ -51,6 +52,27 @@ public final class AccessControl {
         return constructors.stream()
                 .filter(constructor -> isAccessible(constructor, invocation))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Whether the method can be invoked from the given place (JLS §6.6.1).
+     * <ul>
+     * <li>A method of an interface is accessible unless it is private.</li>
+     * <li>A protected method is taken as accessible: the rule of JLS §6.6.2.1 on the type of the expression it is
+     * invoked on is not checked.</li>
+     * </ul>
+     */
+    public static boolean isAccessible(ResolvedMethodDeclaration method, Node invocation) {
+        ResolvedReferenceTypeDeclaration declaringType = method.declaringType();
+        switch (method.accessSpecifier()) {
+            case PUBLIC:
+            case PROTECTED:
+                return true;
+            case PRIVATE:
+                return outermostType(declaringType).equals(outermostType(invocation));
+            default:
+                return declaringType.isInterface() || isInSamePackage(declaringType, invocation);
+        }
     }
 
     private static boolean isAccessible(ResolvedConstructorDeclaration constructor, Node invocation) {

@@ -153,7 +153,8 @@ class VariadicResolutionTest extends AbstractResolutionTest {
 
     @Test
     void variadicCallWithNoArgsTest() throws IOException {
-        String code = "import foo.Foo;\n" + "public class Test {\n"
+        // the methods of Foo are package-private: the call is made from the same package
+        String code = "package foo;\n" + "public class Test {\n"
                 + "    void test() {\n"
                 + "        Foo.fooId(Foo.foo());\n"
                 + "    }\n"

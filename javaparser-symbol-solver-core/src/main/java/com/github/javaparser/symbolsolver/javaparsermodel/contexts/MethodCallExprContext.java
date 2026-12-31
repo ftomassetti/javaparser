@@ -24,6 +24,7 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
@@ -33,6 +34,7 @@ import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
+import com.github.javaparser.ast.expr.Name;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.resolution.Context;
@@ -47,9 +49,12 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
+import com.github.javaparser.symbolsolver.javaparsermodel.AccessControl;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
+import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.utils.Pair;
 import java.util.*;
@@ -233,6 +238,121 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
         }
 
         return SymbolReference.unsolved();
+    }
+
+    /**
+     * The member methods with the name of the call, among which the method invoked is chosen (JLS §15.12.1,
+     * §15.12.2.1).
+     * <ul>
+     * <li>With a scope, the members of the type of the scope, or of the type that the scope names.</li>
+     * <li>Without, the members of the innermost enclosing type that has a member method with that name, or the
+     * methods that the static imports of the file give.</li>
+     * </ul>
+     * The methods of a type come before those of its supertypes. The methods that are not accessible from the call
+     * are left out (JLS §6.6).
+     */
+    public List<ResolvedMethodDeclaration> candidateMethods() {
+        String name = wrappedNode.getNameAsString();
+        if (wrappedNode.hasScope()) {
+            Collection<ResolvedReferenceType> receiverTypes = findReceiverTypes(wrappedNode.getScope());
+            Map<String, ResolvedMethodDeclaration> candidates = new LinkedHashMap<>();
+            // The members of an anonymous class come before the ones of the type it extends, which is its type
+            anonymousClassOf(wrappedNode.getScope().get())
+                    .ifPresent(anonymousClass -> anonymousClass.getDeclaredMethods().stream()
+                            .filter(method -> method.getName().equals(name))
+                            .forEach(method -> candidates.putIfAbsent(idOf(method), method)));
+            for (ResolvedReferenceType receiverType : receiverTypes) {
+                receiverType
+                        .getTypeDeclaration()
+                        .ifPresent(declaration -> membersNamed(declaration, name, false).stream()
+                                // An interface has the public methods of Object as members, not the protected ones
+                                .filter(method -> JavaParserFacade.isMemberOfReceivers(method, receiverTypes))
+                                .forEach(method -> candidates.putIfAbsent(idOf(method), method)));
+            }
+            return new ArrayList<>(candidates.values());
+        }
+        Node enclosingType = enclosingTypeOf(wrappedNode);
+        while (!(enclosingType instanceof CompilationUnit)) {
+            List<ResolvedMethodDeclaration> members =
+                    membersNamed(JavaParserFacade.get(typeSolver).getTypeDeclaration(enclosingType), name, false);
+            if (!members.isEmpty()) {
+                return members;
+            }
+            enclosingType = enclosingTypeOf(enclosingType);
+        }
+        return staticallyImportedMethods(name, (CompilationUnit) enclosingType);
+    }
+
+    private Optional<ResolvedReferenceTypeDeclaration> anonymousClassOf(Expression scope) {
+        Expression expression = scope;
+        while (expression instanceof EnclosedExpr) {
+            expression = ((EnclosedExpr) expression).getInner();
+        }
+        boolean isAnonymousClass = expression instanceof ObjectCreationExpr
+                && ((ObjectCreationExpr) expression).getAnonymousClassBody().isPresent();
+        return isAnonymousClass
+                ? Optional.of(new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) expression, typeSolver))
+                : Optional.empty();
+    }
+
+    /** The methods with that name that the type declares or inherits, each one once. */
+    private List<ResolvedMethodDeclaration> membersNamed(
+            ResolvedReferenceTypeDeclaration type, String name, boolean staticOnly) {
+        List<ResolvedMethodDeclaration> members =
+                MemberResolutionLogic.collectCandidateMembers(type, name, Collections.emptyList(), staticOnly);
+        if (members.isEmpty() && type.isInterface() && !staticOnly) {
+            // an interface has the public methods of Object as members (JLS §9.2)
+            members = MemberResolutionLogic.collectCandidateMembers(
+                    typeSolver.getSolvedJavaLangObject(), name, Collections.emptyList(), false);
+        }
+        Map<String, ResolvedMethodDeclaration> distinct = new LinkedHashMap<>();
+        members.stream()
+                .filter(method -> isInheritedBy(type, method))
+                .filter(method -> AccessControl.isAccessible(method, wrappedNode))
+                .forEach(method -> distinct.putIfAbsent(idOf(method), method));
+        return new ArrayList<>(distinct.values());
+    }
+
+    /** A static method of an interface is a member of that interface only (JLS §8.4.8, §9.4.1). */
+    private static boolean isInheritedBy(ResolvedReferenceTypeDeclaration type, ResolvedMethodDeclaration method) {
+        boolean isStaticMethodOfInterface =
+                method.isStatic() && method.declaringType().isInterface();
+        return !isStaticMethodOfInterface || method.declaringType().getId().equals(type.getId());
+    }
+
+    /**
+     * Identifies a method among those of a hierarchy: two methods of a type cannot have the same erasure
+     * (JLS §8.4.2).
+     */
+    private static String idOf(ResolvedMethodDeclaration method) {
+        StringBuilder id = new StringBuilder(method.declaringType().getId());
+        for (int i = 0; i < method.getNumberOfParams(); i++) {
+            id.append(PARAMETER_SEPARATOR)
+                    .append(method.getParam(i).getType().erasure().describe());
+        }
+        return id.toString();
+    }
+
+    private static final char PARAMETER_SEPARATOR = ',';
+
+    /** The static methods with that name that the static imports of the file give (JLS §7.5.3, §7.5.4). */
+    private List<ResolvedMethodDeclaration> staticallyImportedMethods(String name, CompilationUnit compilationUnit) {
+        List<ResolvedMethodDeclaration> methods = new ArrayList<>();
+        for (ImportDeclaration importDeclaration : compilationUnit.getImports()) {
+            if (!importDeclaration.isStatic()) {
+                continue;
+            }
+            Name imported = importDeclaration.getName();
+            boolean importsTheName =
+                    importDeclaration.isAsterisk() || imported.getIdentifier().equals(name);
+            if (importsTheName) {
+                Name type = importDeclaration.isAsterisk()
+                        ? imported
+                        : imported.getQualifier().get();
+                methods.addAll(membersNamed(typeSolver.solveType(type.asString()), name, true));
+            }
+        }
+        return methods;
     }
 
     ///

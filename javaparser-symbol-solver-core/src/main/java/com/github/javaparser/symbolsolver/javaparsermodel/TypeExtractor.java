@@ -293,9 +293,6 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         polyExpression.setData(TARGET_TYPE_BEING_COMPUTED, true);
         try {
             return targetType.of(polyExpression);
-        } catch (UnsolvedSymbolException | UnsupportedOperationException | MethodAmbiguityException e) {
-            // the context cannot be resolved: the expression can still be typed as a standalone expression
-            return Optional.empty();
         } finally {
             polyExpression.removeData(TARGET_TYPE_BEING_COMPUTED);
         }
@@ -477,8 +474,8 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             types.ifPresent(inferred -> inferred.forEach(
                     (invocation, type) -> invocation.setData(InvocationType.OF_CALL, Optional.of(type))));
         } catch (UnsolvedSymbolException e) {
-            // A symbol of an enclosing invocation is not found, as the class of UNSAFE in
-            // UNSAFE.objectFieldOffset(ak.getDeclaredField("value")): this call is typed alone
+            // A symbol of an enclosing invocation is not found, as unknown in unknown.use(names.size()), when
+            // the class of unknown is not available: names.size() is typed alone
             if (root == call) {
                 throw e;
             }
@@ -864,7 +861,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
      */
     private ResolvedType typeOfFunctionalExpression(Expression node, boolean solveLambdas) {
         ResolvedType target = targetTypeOfFunctionalExpression(node, solveLambdas);
-        return solveLambdas ? new TypeInference(typeSolver).groundType(target) : target;
+        return solveLambdas ? new TypeInference(typeSolver).groundTargetType(node, target) : target;
     }
 
     private ResolvedType targetTypeOfFunctionalExpression(Expression node, boolean solveLambdas) {
