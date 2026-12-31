@@ -746,6 +746,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         switch (node.getOperator()) {
             case MINUS:
             case PLUS:
+            case BITWISE_COMPLEMENT:
                 return ResolvedPrimitiveType.unp(node.getExpression().accept(this, solveLambdas));
             case LOGICAL_COMPLEMENT:
                 return ResolvedPrimitiveType.BOOLEAN;
@@ -753,7 +754,6 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             case PREFIX_DECREMENT:
             case POSTFIX_INCREMENT:
             case PREFIX_INCREMENT:
-            case BITWISE_COMPLEMENT:
                 return node.getExpression().accept(this, solveLambdas);
             default:
                 throw new UnsupportedOperationException(node.getOperator().name());
