@@ -33,7 +33,6 @@ import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
-import com.github.javaparser.ast.stmt.ForEachStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
@@ -998,18 +997,6 @@ public class JavaParserFacade {
      */
     public ResolvedType convertToUsage(Type type) {
         return convertToUsage(type, JavaParserFactory.getContext(type, typeSolver));
-    }
-
-    private Optional<ForEachStmt> forEachStmtWithVariableDeclarator(VariableDeclarator variableDeclarator) {
-        Optional<Node> node = variableDeclarator.getParentNode();
-        if (!node.isPresent() || !(node.get() instanceof VariableDeclarationExpr)) {
-            return Optional.empty();
-        }
-        node = node.get().getParentNode();
-        if (!node.isPresent() || !(node.get() instanceof ForEachStmt)) {
-            return Optional.empty();
-        }
-        return Optional.of((ForEachStmt) node.get());
     }
 
     public ResolvedType convert(Type type, Node node) {
