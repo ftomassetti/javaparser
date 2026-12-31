@@ -55,7 +55,9 @@ public interface ResolvedTypeParameterValueProvider {
                                             resolvedTypeParam.asWildcard().getBoundedType()))) {
                         return type;
                     }
-                    type = resolvedTypeParam;
+                    // The value is not looked into: it may mention the type parameter it replaces, as in a
+                    // method of Seq<T> that calls a method on a Seq<Optional<T>>
+                    return resolvedTypeParam;
                 }
             }
         }
