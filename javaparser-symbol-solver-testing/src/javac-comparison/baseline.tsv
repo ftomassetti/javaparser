@@ -30,8 +30,8 @@ commons-lang	TYPE	ClassOrInterfaceType	ok	11025
 commons-lang	TYPE	ClassOrInterfaceType	unsolved	19
 commons-lang	TYPE	ClassOrInterfaceType	wrong	141
 commons-lang	TYPE	ConditionalExpr	exception	2
-commons-lang	TYPE	ConditionalExpr	ok	303
-commons-lang	TYPE	ConditionalExpr	wrong	14
+commons-lang	TYPE	ConditionalExpr	ok	316
+commons-lang	TYPE	ConditionalExpr	wrong	1
 commons-lang	TYPE	DoubleLiteralExpr	ok	60
 commons-lang	TYPE	EnclosedExpr	ok	245
 commons-lang	TYPE	FieldAccessExpr	ok	2052
@@ -104,9 +104,8 @@ guava	TYPE	ClassOrInterfaceType	n/a	124
 guava	TYPE	ClassOrInterfaceType	ok	50081
 guava	TYPE	ClassOrInterfaceType	unsolved	19
 guava	TYPE	ClassOrInterfaceType	wrong	773
-guava	TYPE	ConditionalExpr	exception	1
-guava	TYPE	ConditionalExpr	ok	618
-guava	TYPE	ConditionalExpr	wrong	94
+guava	TYPE	ConditionalExpr	ok	709
+guava	TYPE	ConditionalExpr	wrong	4
 guava	TYPE	DoubleLiteralExpr	ok	106
 guava	TYPE	EnclosedExpr	ok	1547
 guava	TYPE	FieldAccessExpr	n/a	40
@@ -185,9 +184,9 @@ jool	TYPE	ClassOrInterfaceType	ok	45267
 jool	TYPE	ClassOrInterfaceType	unsolved	57
 jool	TYPE	ClassOrInterfaceType	wrong	804
 jool	TYPE	ConditionalExpr	exception	2
-jool	TYPE	ConditionalExpr	ok	171
+jool	TYPE	ConditionalExpr	ok	323
 jool	TYPE	ConditionalExpr	unsolved	14
-jool	TYPE	ConditionalExpr	wrong	156
+jool	TYPE	ConditionalExpr	wrong	4
 jool	TYPE	DoubleLiteralExpr	ok	24
 jool	TYPE	EnclosedExpr	ok	339
 jool	TYPE	EnclosedExpr	unsolved	1

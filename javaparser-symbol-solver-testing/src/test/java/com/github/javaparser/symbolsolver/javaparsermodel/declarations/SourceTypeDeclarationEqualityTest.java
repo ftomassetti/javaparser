@@ -100,7 +100,7 @@ class SourceTypeDeclarationEqualityTest {
      */
     private String conditionalType(String declarationInA, String declarationInB) {
         CompilationUnit cu = parse("class A { " + declarationInA + " } class B { " + declarationInB + " } "
-                + "class M { Object m(boolean c, A.C x, B.C y) { return c ? x : y; } }");
+                + "class M { Object m(boolean c, A.C x, B.C y) { var r = c ? x : y; return r; } }");
         return cu.findFirst(ConditionalExpr.class).get().calculateResolvedType().describe();
     }
 

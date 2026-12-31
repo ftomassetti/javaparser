@@ -56,67 +56,67 @@ class Issue5542Test extends AbstractResolutionTest {
 
     @Test
     void booleanWrapperAndObject() {
-        assertEquals("java.lang.Object", typeOf("Object r = c ? bool : o;"));
+        assertEquals("java.lang.Object", typeOf("var r = c ? bool : o;"));
     }
 
     @Test
     void booleanAndObject() {
-        assertEquals("java.lang.Object", typeOf("Object r = c ? b : o;"));
+        assertEquals("java.lang.Object", typeOf("var r = c ? b : o;"));
     }
 
     @Test
     void objectAndTypeVariable() {
-        assertEquals("java.lang.Object", typeOf("Object r = c ? o : x;"));
+        assertEquals("java.lang.Object", typeOf("var r = c ? o : x;"));
     }
 
     @Test
     void typeVariableAndBoolean() {
-        assertEquals("java.lang.Object", typeOf("Object r = c ? x : b;"));
+        assertEquals("java.lang.Object", typeOf("var r = c ? x : b;"));
     }
 
     @Test
     void typeVariablesWithTheSameBound() {
-        assertEquals("java.lang.Number", typeOf("Object r = c ? n : m;"));
+        assertEquals("java.lang.Number", typeOf("var r = c ? n : m;"));
     }
 
     @Test
     void typeVariableAndTheOneItBounds() {
-        assertEquals("X", typeOf("Object r = c ? x : y;"));
+        assertEquals("X", typeOf("var r = c ? x : y;"));
     }
 
     @Test
     void typeVariableAndItsBound() {
-        assertEquals("X", typeOf("Object r = c ? y : x;"));
+        assertEquals("X", typeOf("var r = c ? y : x;"));
     }
 
     @Test
     void interfaceAndBoolean() {
-        assertEquals("java.io.Serializable", typeOf("Object r = c ? s : b;"));
+        assertEquals("java.io.Serializable", typeOf("var r = c ? s : b;"));
     }
 
     @Test
     void intAndString() {
-        assertEquals("java.io.Serializable", typeOf("Object r = c ? i : str;"));
+        assertEquals("java.io.Serializable", typeOf("var r = c ? i : str;"));
     }
 
     @Test
     void numberAndInt() {
-        assertEquals("java.lang.Number", typeOf("Object r = c ? number : i;"));
+        assertEquals("java.lang.Number", typeOf("var r = c ? number : i;"));
     }
 
     @Test
     void intAndNull() {
-        assertEquals("java.lang.Integer", typeOf("Object r = c ? i : null;"));
+        assertEquals("java.lang.Integer", typeOf("var r = c ? i : null;"));
     }
 
     @Test
     void nullAndBoolean() {
-        assertEquals("java.lang.Boolean", typeOf("Object r = c ? null : b;"));
+        assertEquals("java.lang.Boolean", typeOf("var r = c ? null : b;"));
     }
 
     @Test
     void booleanAndBooleanWrapper() {
-        assertEquals("boolean", typeOf("Object r = c ? b : bool;"));
+        assertEquals("boolean", typeOf("var r = c ? b : bool;"));
     }
 
     @Test
@@ -136,21 +136,21 @@ class Issue5542Test extends AbstractResolutionTest {
 
     @Test
     void wildcardAndItsBound() {
-        assertEquals("X", typeOf("Object r = c ? xs.get() : x;"));
+        assertEquals("X", typeOf("var r = c ? xs.get() : x;"));
     }
 
     @Test
     void wildcardOfANumberAndInt() {
-        assertEquals("int", typeOf("Object r = c ? integers.get() : i;"));
+        assertEquals("int", typeOf("var r = c ? integers.get() : i;"));
     }
 
     @Test
     void wildcardOfABooleanAndBoolean() {
-        assertEquals("boolean", typeOf("Object r = c ? bools.get() : b;"));
+        assertEquals("boolean", typeOf("var r = c ? bools.get() : b;"));
     }
 
     @Test
     void wildcardAndNull() {
-        assertEquals("? extends X", typeOf("Object r = c ? xs.get() : null;"));
+        assertEquals("? extends X", typeOf("var r = c ? xs.get() : null;"));
     }
 }

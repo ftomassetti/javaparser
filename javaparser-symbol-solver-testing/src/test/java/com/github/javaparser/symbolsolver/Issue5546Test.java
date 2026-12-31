@@ -169,7 +169,7 @@ class Issue5546Test extends AbstractSymbolResolutionTest {
      */
     private String conditionalType(String thenType, String elseType) {
         CompilationUnit cu = parse("@interface N {} class A { Object m(boolean c, " + thenType + " x, " + elseType
-                + " y) { return c ? x : y; } }");
+                + " y) { var r = c ? x : y; return r; } }");
         return cu.findFirst(ConditionalExpr.class).get().calculateResolvedType().describe();
     }
 

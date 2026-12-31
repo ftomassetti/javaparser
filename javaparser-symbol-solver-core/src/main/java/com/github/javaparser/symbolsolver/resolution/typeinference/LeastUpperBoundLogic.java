@@ -96,7 +96,7 @@ public class LeastUpperBoundLogic {
         // Provides the concret type of Lazy type if needed
         Set<ResolvedType> resolvedTypes = types.stream()
                 .filter(type -> !(type instanceof NullType))
-                .map(type -> concreteType(type))
+                .map(type -> upperBoundOfWildcard(concreteType(type)))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
         // reduces the set in the presence of enumeration type because members are
@@ -299,6 +299,22 @@ public class LeastUpperBoundLogic {
                     .forEach(bound -> typeVariables.addAll(typeVariables(bound.getType())));
         }
         return typeVariables;
+    }
+
+    /*
+     * A wildcard is not a type, but it is what the solver gives where capture conversion (JLS 5.1.10) would give a
+     * fresh type variable. The supertypes of that type variable are its upper bound and the supertypes of the
+     * bound, so the lub with other types is the one of the bound: the bound of the wildcard, or Object for ? and
+     * for ? super T (the bound of the type parameter is not known here).
+     */
+    private ResolvedType upperBoundOfWildcard(ResolvedType type) {
+        if (!type.isWildcard()) {
+            return type;
+        }
+        if (type.asWildcard().isExtends()) {
+            return concreteType(type.asWildcard().getBoundedType());
+        }
+        return typeSolver == null ? type : new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject());
     }
 
     /*

@@ -27,6 +27,7 @@ import static com.github.javaparser.ast.stmt.SwitchEntry.Type.THROWS_STATEMENT;
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.FieldDeclaration;
@@ -58,6 +59,7 @@ import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
+import com.github.javaparser.symbolsolver.resolution.promotion.ReferenceConditionalExprHandler;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import com.github.javaparser.utils.Log;
@@ -74,6 +76,8 @@ import java.util.stream.Collectors;
 public class TypeExtractor extends DefaultVisitorAdapter {
 
     private static final String JAVA_LANG_STRING = String.class.getCanonicalName();
+    /** Marks a poly expression while its target type is computed. */
+    private static final DataKey<Boolean> TARGET_TYPE_BEING_COMPUTED = new DataKey<Boolean>() {};
     /** The element that an annotation with a single value sets, as in {@code @Target({TYPE})} (JLS §9.7.3). */
     private static final String SINGLE_ELEMENT_OF_ANNOTATION = "value";
 
@@ -81,10 +85,12 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     private TypeSolver typeSolver;
     private JavaParserFacade facade;
+    private final TargetType targetType;
 
     public TypeExtractor(TypeSolver typeSolver, JavaParserFacade facade) {
         this.typeSolver = typeSolver;
         this.facade = facade;
+        this.targetType = new TargetType(facade);
         // pre-calculate the String reference (optimization)
         // consider a LazyType to avoid having to systematically declare a ReflectionTypeSolver
         stringReferenceType = new LazyType(v -> new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_STRING)));
@@ -236,12 +242,41 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         ResolvedType elseExpr = node.getElseExpr().accept(this, solveLambdas);
 
         ConditionalExprHandler rce = ConditionalExprResolver.getConditionExprHandler(thenExpr, elseExpr, typeSolver);
+        if (rce instanceof ReferenceConditionalExprHandler) {
+            // In an assignment or invocation context a reference conditional expression is a poly expression,
+            // and its type is its target type (JLS §15.25.3)
+            Optional<ResolvedType> targetType = targetTypeOf(node);
+            if (targetType.isPresent()) {
+                return targetType.get();
+            }
+        }
         try {
             return rce.resolveType();
         } catch (UnsupportedOperationException e) {
             // There is nothing to do because, for the moment, we want to run actual implementation
         }
         return node.getThenExpr().accept(this, solveLambdas);
+    }
+
+    /**
+     * The target type of a poly expression, or empty when it has none or when it is being asked again while it is
+     * computed. That happens for an argument: its target type is the type of a parameter of the method invoked,
+     * and choosing that method takes the types of the arguments. The argument is then typed as a standalone
+     * expression, as JLS §15.12.2.1 does to choose the method.
+     */
+    private Optional<ResolvedType> targetTypeOf(Expression polyExpression) {
+        if (polyExpression.containsData(TARGET_TYPE_BEING_COMPUTED)) {
+            return Optional.empty();
+        }
+        polyExpression.setData(TARGET_TYPE_BEING_COMPUTED, true);
+        try {
+            return targetType.of(polyExpression);
+        } catch (UnsolvedSymbolException | UnsupportedOperationException | MethodAmbiguityException e) {
+            // the context cannot be resolved: the expression can still be typed as a standalone expression
+            return Optional.empty();
+        } finally {
+            polyExpression.removeData(TARGET_TYPE_BEING_COMPUTED);
+        }
     }
 
     private boolean isCompatible(ResolvedType resolvedType, ResolvedPrimitiveType primitiveType) {
