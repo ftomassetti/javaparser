@@ -1093,14 +1093,25 @@ public class JavaParserFacade {
                     + " (line: " + call.getRange().map(r -> "" + r.begin.line).orElse("??") + ") " + context
                     + ". Parameter types: " + params);
         }
-        ResolvedMethodDeclaration method = methodUsage.get().getDeclaration();
+        return returnTypeGivenByTheCall(call, methodUsage.get().getDeclaration())
+                .map(methodUsage.get()::replaceReturnType)
+                .orElse(methodUsage.get());
+    }
+
+    /**
+     * The return type of the two kinds of method whose return type does not come from their declaration, but from
+     * the call: {@code getClass()} (JLS §4.3.2) and the signature polymorphic methods (JLS §15.12.3).
+     *
+     * @return empty for the other methods
+     */
+    public Optional<ResolvedType> returnTypeGivenByTheCall(MethodCallExpr call, ResolvedMethodDeclaration method) {
         if (isGetClass(method)) {
-            return methodUsage.get().replaceReturnType(typeOfGetClass(call));
+            return Optional.of(typeOfGetClass(call));
         }
         if (isSignaturePolymorphic(method)) {
-            return methodUsage.get().replaceReturnType(typeOfSignaturePolymorphicCall(call, method));
+            return Optional.of(typeOfSignaturePolymorphicCall(call, method));
         }
-        return methodUsage.get();
+        return Optional.empty();
     }
 
     private static boolean isGetClass(ResolvedMethodDeclaration method) {

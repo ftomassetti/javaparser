@@ -436,7 +436,11 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         // the type of the invocation is its return type after capture conversion (JLS §15.12.3)
         Optional<InvocationType> invocationType = invocationType(node, solveLambdas);
         if (invocationType.isPresent()) {
-            return invocationType.get().getReturnType().capture();
+            ResolvedMethodDeclaration method =
+                    (ResolvedMethodDeclaration) invocationType.get().getMethod();
+            return facade.returnTypeGivenByTheCall(node, method)
+                    .orElse(invocationType.get().getReturnType())
+                    .capture();
         }
         return facade.solveMethodAsUsage(node).returnType().capture();
     }
