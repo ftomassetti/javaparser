@@ -258,7 +258,8 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         ResolvedType thenExpr = node.getThenExpr().accept(this, solveLambdas);
         ResolvedType elseExpr = node.getElseExpr().accept(this, solveLambdas);
 
-        ConditionalExprHandler rce = ConditionalExprResolver.getConditionExprHandler(thenExpr, elseExpr, typeSolver);
+        ConditionalExprHandler rce =
+                ConditionalExprResolver.getConditionExprHandler(node, thenExpr, elseExpr, typeSolver);
         if (rce instanceof ReferenceConditionalExprHandler) {
             // In an assignment or invocation context a reference conditional expression is a poly expression,
             // and its type is its target type (JLS §15.25.3)

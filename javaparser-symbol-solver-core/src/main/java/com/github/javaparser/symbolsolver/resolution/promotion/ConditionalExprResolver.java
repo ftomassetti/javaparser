@@ -20,6 +20,7 @@
 
 package com.github.javaparser.symbolsolver.resolution.promotion;
 
+import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedCapturedType;
@@ -48,6 +49,16 @@ public class ConditionalExprResolver {
      */
     public static ConditionalExprHandler getConditionExprHandler(
             ResolvedType thenExpr, ResolvedType elseExpr, TypeSolver typeSolver) {
+        return getConditionExprHandler(null, thenExpr, elseExpr, typeSolver);
+    }
+
+    /**
+     * @param conditional the conditional expression, used to know if an operand of a numeric conditional
+     *                    expression is a constant expression. It may be null: no operand is taken as a constant
+     * @param typeSolver  used to compute the type of reference conditional expressions, may be null
+     */
+    public static ConditionalExprHandler getConditionExprHandler(
+            ConditionalExpr conditional, ResolvedType thenExpr, ResolvedType elseExpr, TypeSolver typeSolver) {
         // the null type is neither a boolean nor a numeric type
         if (thenExpr.isNull() || elseExpr.isNull()) {
             return new ReferenceConditionalExprHandler(thenExpr, elseExpr, typeSolver);
@@ -60,7 +71,7 @@ public class ConditionalExprResolver {
         }
         // numeric conditional expressions
         if (thenType.isNumericType() && elseType.isNumericType()) {
-            return new NumericConditionalExprHandler(thenType, elseType);
+            return new NumericConditionalExprHandler(conditional, thenType, elseType, typeSolver);
         }
         // reference conditional expressions
         return new ReferenceConditionalExprHandler(thenType, elseType, typeSolver);
