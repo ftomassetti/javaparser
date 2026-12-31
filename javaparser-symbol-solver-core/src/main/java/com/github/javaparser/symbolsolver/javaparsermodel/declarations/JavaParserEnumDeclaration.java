@@ -75,7 +75,11 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
 
     @Override
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {
-        return javaParserTypeAdapter.getDeclaredMethods();
+        // an enum implicitly declares values() and valueOf(String) (JLS §8.9.3)
+        Set<ResolvedMethodDeclaration> methods = new LinkedHashSet<>(javaParserTypeAdapter.getDeclaredMethods());
+        methods.add(new ValuesMethod(this, typeSolver));
+        methods.add(new ValueOfMethod(this, typeSolver));
+        return methods;
     }
 
     public Context getContext() {
