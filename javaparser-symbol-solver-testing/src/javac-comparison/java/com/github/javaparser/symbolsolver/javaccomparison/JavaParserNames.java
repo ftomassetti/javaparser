@@ -129,13 +129,21 @@ final class JavaParserNames {
         if (d instanceof JavaParserAnonymousClassDeclaration) {
             return Answer.ANONYMOUS_CLASS;
         }
-        Optional<Node> parent = d.toAst().flatMap(Node::getParentNode);
-        if (parent.isPresent()
-                && (parent.get() instanceof LocalClassDeclarationStmt
-                        || parent.get() instanceof LocalRecordDeclarationStmt)) {
+        if (d.toAst().filter(JavaParserNames::isInLocalOrAnonymousClass).isPresent()) {
             return Answer.LOCAL_CLASS + d.getName();
         }
         return d.getQualifiedName();
+    }
+
+    /** True for a local class, and for a class that is a member of a local or anonymous class, at any depth. */
+    private static boolean isInLocalOrAnonymousClass(Node typeDeclaration) {
+        return typeDeclaration
+                .findAncestor(
+                        ancestor -> ancestor instanceof LocalClassDeclarationStmt
+                                || ancestor instanceof LocalRecordDeclarationStmt
+                                || ancestor instanceof ObjectCreationExpr,
+                        Node.class)
+                .isPresent();
     }
 
     static String erased(ResolvedType t) {

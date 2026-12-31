@@ -135,7 +135,7 @@ final class JavacNames {
         if (te.getNestingKind() == NestingKind.ANONYMOUS) {
             return Answer.ANONYMOUS_CLASS;
         }
-        if (te.getNestingKind() == NestingKind.LOCAL) {
+        if (isInLocalOrAnonymousClass(te)) {
             return Answer.LOCAL_CLASS + te.getSimpleName();
         }
         String q = te.getQualifiedName().toString();
@@ -143,6 +143,19 @@ final class JavacNames {
             return Answer.LOCAL_CLASS + te.getSimpleName();
         }
         return q;
+    }
+
+    /** True for a local class, and for a class that is a member of a local or anonymous class, at any depth. */
+    private static boolean isInLocalOrAnonymousClass(TypeElement te) {
+        Element element = te;
+        while (element instanceof TypeElement) {
+            NestingKind nesting = ((TypeElement) element).getNestingKind();
+            if (nesting == NestingKind.LOCAL || nesting == NestingKind.ANONYMOUS) {
+                return true;
+            }
+            element = element.getEnclosingElement();
+        }
+        return false;
     }
 
     static String erased(TypeMirror t) {

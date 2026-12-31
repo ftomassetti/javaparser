@@ -83,7 +83,7 @@ final class Answer {
     /** Owner of the members of an anonymous class. */
     static final String ANONYMOUS_CLASS = "<anonymous>";
 
-    /** Prefix of the name of a local class. */
+    /** Prefix of the name of a local class, and of a class that is a member of a local or anonymous class. */
     static final String LOCAL_CLASS = "<local>.";
 
     static final String OBJECT = Object.class.getCanonicalName();
