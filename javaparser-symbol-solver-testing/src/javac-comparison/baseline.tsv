@@ -59,8 +59,7 @@ commons-lang	TYPE	PrimitiveType	ok	5547
 commons-lang	TYPE	StringLiteralExpr	ok	1971
 commons-lang	TYPE	SuperExpr	ok	86
 commons-lang	TYPE	ThisExpr	ok	942
-commons-lang	TYPE	TypeExpr	ok	70
-commons-lang	TYPE	TypeExpr	wrong	20
+commons-lang	TYPE	TypeExpr	ok	90
 commons-lang	TYPE	UnaryExpr	ok	1019
 guava	CALL	ExplicitConstructorInvocationStmt	ok	389
 guava	CALL	MethodCallExpr	exception	26
@@ -128,9 +127,9 @@ guava	TYPE	MethodCallExpr	ok	24321
 guava	TYPE	MethodCallExpr	unsolved	164
 guava	TYPE	MethodCallExpr	wrong	732
 guava	TYPE	MethodReferenceExpr	exception	24
-guava	TYPE	MethodReferenceExpr	ok	74
+guava	TYPE	MethodReferenceExpr	ok	73
 guava	TYPE	MethodReferenceExpr	unsolved	1
-guava	TYPE	MethodReferenceExpr	wrong	68
+guava	TYPE	MethodReferenceExpr	wrong	69
 guava	TYPE	NameExpr	exception	7
 guava	TYPE	NameExpr	n/a	22
 guava	TYPE	NameExpr	ok	49249
@@ -147,9 +146,8 @@ guava	TYPE	SuperExpr	ok	367
 guava	TYPE	SuperExpr	wrong	11
 guava	TYPE	ThisExpr	ok	2736
 guava	TYPE	ThisExpr	wrong	8
-guava	TYPE	TypeExpr	ok	71
+guava	TYPE	TypeExpr	ok	148
 guava	TYPE	TypeExpr	unsolved	1
-guava	TYPE	TypeExpr	wrong	77
 guava	TYPE	UnaryExpr	exception	1
 guava	TYPE	UnaryExpr	ok	1807
 guava	TYPE	UnaryExpr	wrong	2
@@ -230,8 +228,7 @@ jool	TYPE	StringLiteralExpr	ok	429
 jool	TYPE	SuperExpr	ok	2
 jool	TYPE	ThisExpr	ok	446
 jool	TYPE	ThisExpr	wrong	1
-jool	TYPE	TypeExpr	ok	124
-jool	TYPE	TypeExpr	wrong	24
+jool	TYPE	TypeExpr	ok	148
 jool	TYPE	UnaryExpr	ok	366
 spring-petclinic	CALL	MethodCallExpr	ok	248
 spring-petclinic	CALL	MethodReferenceExpr	ok	1
