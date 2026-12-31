@@ -24,9 +24,13 @@ package com.github.javaparser.symbolsolver.resolution.typeinference;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedInterfaceDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
+import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
@@ -97,7 +101,54 @@ public class TypeInference {
             List<ResolvedType> argumentTypes,
             Optional<ResolvedType> targetType,
             boolean hasUnknownTargetType) {
-        List<ResolvedTypeParameterDeclaration> Ps = method.getTypeParameters();
+        return returnTypeOfInvocation(
+                method,
+                method.getTypeParameters(),
+                method.getReturnType(),
+                asMemberOfReceiver,
+                argumentTypes,
+                targetType,
+                hasUnknownTargetType);
+    }
+
+    /**
+     * Infers the type of a class instance creation expression that uses the diamond (JLS §15.9.3). The constructor
+     * is taken as a generic method whose type parameters are those of the class followed by those of the
+     * constructor, and whose return type is the class type.
+     *
+     * @param constructor the constructor invoked. For an anonymous class that implements an interface it is the
+     *     default constructor of the anonymous class.
+     * @param instantiatedType the class or interface named in the expression
+     * @param argumentTypes a lambda or a method reference has no type, and is a {@link LambdaArgumentTypePlaceholder}.
+     *     The result is then empty if the other arguments and the target type do not determine it.
+     * @see #returnTypeOfInvocation(ResolvedMethodDeclaration, UnaryOperator, List, Optional, boolean)
+     */
+    public Optional<ResolvedType> typeOfDiamond(
+            ResolvedConstructorDeclaration constructor,
+            ResolvedReferenceTypeDeclaration instantiatedType,
+            List<ResolvedType> argumentTypes,
+            Optional<ResolvedType> targetType,
+            boolean hasUnknownTargetType) {
+        List<ResolvedTypeParameterDeclaration> Ps = new ArrayList<>(instantiatedType.getTypeParameters());
+        Ps.addAll(constructor.getTypeParameters());
+        return returnTypeOfInvocation(
+                constructor,
+                Ps,
+                ReferenceTypeImpl.undeterminedParameters(instantiatedType),
+                UnaryOperator.identity(),
+                argumentTypes,
+                targetType,
+                hasUnknownTargetType);
+    }
+
+    private Optional<ResolvedType> returnTypeOfInvocation(
+            ResolvedMethodLikeDeclaration method,
+            List<ResolvedTypeParameterDeclaration> Ps,
+            ResolvedType returnType,
+            UnaryOperator<ResolvedType> asMemberOfReceiver,
+            List<ResolvedType> argumentTypes,
+            Optional<ResolvedType> targetType,
+            boolean hasUnknownTargetType) {
         List<InferenceVariable> alphas = InferenceVariable.instantiate(Ps);
         // θ = [P1:=α1, ..., Pp:=αp]
         UnaryOperator<ResolvedType> theta = type -> asMemberOfReceiver.apply(
@@ -124,6 +175,10 @@ public class TypeInference {
             if (!B2.isPresent() && Fs.isPresent()) {
                 ConstraintFormulaSet C = ConstraintFormulaSet.empty();
                 for (int i = 0; i < argumentTypes.size(); i++) {
+                    if (argumentTypes.get(i) instanceof LambdaArgumentTypePlaceholder) {
+                        // a lambda or a method reference without a type does not take part
+                        continue;
+                    }
                     C = C.withConstraint(new TypeCompatibleWithType(
                             typeSolver,
                             argumentTypes.get(i),
@@ -139,7 +194,7 @@ public class TypeInference {
 
         // B3: if the invocation is a poly expression, its return type is compatible with the target type T. When
         // the return type is an inference variable and T is a primitive type, the variable is resolved in B2.
-        ResolvedType R = theta.apply(method.getReturnType());
+        ResolvedType R = theta.apply(returnType);
         BoundSet B3 = B2.get();
         if (hasUnknownTargetType
                 && !TypeHelper.usedInferenceVariables(R).stream().allMatch(B3::hasInstantiationOrProperLowerBound)) {
@@ -156,15 +211,19 @@ public class TypeInference {
                 B3 = withTargetType;
             }
         }
+        if (argumentTypes.stream().anyMatch(LambdaArgumentTypePlaceholder.class::isInstance)
+                && !TypeHelper.usedInferenceVariables(R).stream().allMatch(B3::hasInstantiationOrProperLowerBound)) {
+            return Optional.empty();
+        }
         return B3.performResolution(alphas, typeSolver).map(instantiations -> instantiations.apply(R));
     }
 
     /** @return αi for the type variable Pi, and the type itself otherwise */
     private static ResolvedType inferenceVariableOf(
             ResolvedType type, List<ResolvedTypeParameterDeclaration> Ps, List<InferenceVariable> alphas) {
-        if (type.isTypeVariable() && type.asTypeParameter().declaredOnMethod()) {
+        if (type.isTypeVariable()) {
             for (int i = 0; i < Ps.size(); i++) {
-                if (Ps.get(i).getName().equals(type.asTypeParameter().getName())) {
+                if (isSameTypeParameter(Ps.get(i), type.asTypeParameter())) {
                     return alphas.get(i);
                 }
             }
@@ -173,12 +232,24 @@ public class TypeInference {
     }
 
     /**
+     * Whether the two are the same type parameter. A type parameter of a constructor can have the name of one of the
+     * class, and shadows it.
+     */
+    private static boolean isSameTypeParameter(
+            ResolvedTypeParameterDeclaration first, ResolvedTypeParameterDeclaration second) {
+        return first.getName().equals(second.getName())
+                && first.declaredOnType() == second.declaredOnType()
+                && (!first.declaredOnType()
+                        || first.getContainerQualifiedName().equals(second.getContainerQualifiedName()));
+    }
+
+    /**
      * The types of the formal parameters that receive n arguments: F1, ..., Fn, or for a variable arity
      * invocation the first n variable arity parameter types (§15.12.2.4). Empty when the method cannot be invoked
      * with n arguments in this way.
      */
     private static Optional<List<ResolvedType>> formalParameterTypes(
-            ResolvedMethodDeclaration method, int n, boolean variableArity) {
+            ResolvedMethodLikeDeclaration method, int n, boolean variableArity) {
         int declared = method.getNumberOfParams();
         if (variableArity ? !method.hasVariadicParameter() || n < declared - 1 : n != declared) {
             return Optional.empty();
@@ -765,7 +836,7 @@ public class TypeInference {
     }
 
     private boolean appearInThrowsClause(
-            ResolvedTypeParameterDeclaration p, ResolvedMethodDeclaration methodDeclaration) {
+            ResolvedTypeParameterDeclaration p, ResolvedMethodLikeDeclaration methodDeclaration) {
         for (ResolvedType thrownType : methodDeclaration.getSpecifiedExceptions()) {
             if (thrownType.isTypeVariable()
                     && thrownType.asTypeVariable().asTypeParameter().equals(p)) {

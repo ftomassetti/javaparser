@@ -56,6 +56,7 @@ import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
@@ -610,7 +611,55 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(ObjectCreationExpr node, Boolean solveLambdas) {
-        return facade.convertToUsage(node.getType());
+        ResolvedType type = facade.convertToUsage(node.getType());
+        return node.getType().isUsingDiamondOperator()
+                ? inferredTypeOfDiamond(node, type.asReferenceType()).orElse(type)
+                : type;
+    }
+
+    /**
+     * The type of a class instance creation expression that uses the diamond, with the type arguments inferred as
+     * the JLS specifies (§15.9.3, §18.5.2).
+     *
+     * @return empty when the type arguments are not known: the arguments and the target type that can be used do not
+     *     determine them, or the constructor is not found
+     */
+    private Optional<ResolvedType> inferredTypeOfDiamond(ObjectCreationExpr creation, ResolvedReferenceType type) {
+        Optional<ResolvedType> target = targetTypeOf(creation);
+        Optional<ResolvedConstructorDeclaration> constructor = constructorInvokedBy(creation);
+        if (!constructor.isPresent() || !type.getTypeDeclaration().isPresent()) {
+            return Optional.empty();
+        }
+        List<ResolvedType> argumentTypes = new ArrayList<>();
+        for (Expression argument : creation.getArguments()) {
+            argumentTypes.add(
+                    isLambdaOrMethodReference(argument)
+                            ? new LambdaArgumentTypePlaceholder(argumentTypes.size())
+                            : facade.getType(argument, false));
+        }
+        return new TypeInference(typeSolver)
+                .typeOfDiamond(
+                        constructor.get(),
+                        type.getTypeDeclaration().get(),
+                        argumentTypes,
+                        target,
+                        !target.isPresent() && targetType.isArgumentOrResultOfLambda(creation));
+    }
+
+    private Optional<ResolvedConstructorDeclaration> constructorInvokedBy(ObjectCreationExpr creation) {
+        try {
+            SymbolReference<ResolvedConstructorDeclaration> constructor = facade.solve(creation);
+            return constructor.isSolved() ? Optional.of(constructor.getCorrespondingDeclaration()) : Optional.empty();
+        } catch (UnsolvedSymbolException | UnsupportedOperationException | MethodAmbiguityException e) {
+            // an argument has no type, or the choice is ambiguous: the class is known even so
+            return Optional.empty();
+        }
+    }
+
+    private static boolean isLambdaOrMethodReference(Expression expression) {
+        return expression.isEnclosedExpr()
+                ? isLambdaOrMethodReference(expression.asEnclosedExpr().getInner())
+                : expression.isLambdaExpr() || expression.isMethodReferenceExpr();
     }
 
     @Override

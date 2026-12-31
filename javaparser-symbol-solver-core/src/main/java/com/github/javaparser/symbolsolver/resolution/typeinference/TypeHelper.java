@@ -199,6 +199,18 @@ public class TypeHelper {
         return new ReferenceTypeImpl(typeDeclaration.getCorrespondingDeclaration());
     }
 
+    /** Whether the type is one of the type parameters, or mentions one of them. */
+    public static boolean mentionsAny(ResolvedType type, List<ResolvedTypeParameterDeclaration> typeParameters) {
+        List<ResolvedTypeParameterDeclaration> mentioned = new ArrayList<>();
+        replaceVariables(type, variable -> {
+            if (variable.isTypeVariable() && typeParameters.contains(variable.asTypeParameter())) {
+                mentioned.add(variable.asTypeParameter());
+            }
+            return variable;
+        });
+        return !mentioned.isEmpty();
+    }
+
     public static Set<InferenceVariable> usedInferenceVariables(ResolvedType type) {
         Set<InferenceVariable> variables = new LinkedHashSet<>();
         replaceVariables(type, variable -> {
