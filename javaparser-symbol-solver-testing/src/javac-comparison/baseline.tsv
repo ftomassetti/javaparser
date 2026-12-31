@@ -141,8 +141,7 @@ guava	TYPE	TypeExpr	ok	71
 guava	TYPE	TypeExpr	unsolved	1
 guava	TYPE	TypeExpr	wrong	77
 guava	TYPE	UnaryExpr	exception	1
-guava	TYPE	UnaryExpr	ok	1807
-guava	TYPE	UnaryExpr	wrong	2
+guava	TYPE	UnaryExpr	ok	1809
 jool	CALL	ExplicitConstructorInvocationStmt	ok	6
 jool	CALL	MethodCallExpr	exception	47
 jool	CALL	MethodCallExpr	ok	10129

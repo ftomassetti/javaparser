@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.expr.BinaryExpr;
+import com.github.javaparser.ast.expr.UnaryExpr;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -399,5 +400,29 @@ class ExprResolutionTest extends AbstractResolutionTest {
         List<BinaryExpr> bExprs = compilationUnit.findAll(BinaryExpr.class);
         assertEquals(1, bExprs.size());
         assertEquals(stringType, JavaParserFacade.get(ts).getType(bExprs.get(0)));
+    }
+
+    // JLS 15.15.5: unary numeric promotion is performed on the operand of the bitwise complement operator
+
+    private ResolvedType typeOfBitwiseComplementOf(String typeOfOperand) {
+        CompilationUnit compilationUnit =
+                parse("class A { void m(" + typeOfOperand + " operand) { Object o = ~operand; } }");
+        return JavaParserFacade.get(ts)
+                .getType(compilationUnit.findFirst(UnaryExpr.class).get());
+    }
+
+    @Test
+    void typeOfBitwiseComplementOfByteShortAndCharIsInt() {
+        assertEquals(INT, typeOfBitwiseComplementOf("byte"));
+        assertEquals(INT, typeOfBitwiseComplementOf("short"));
+        assertEquals(INT, typeOfBitwiseComplementOf("char"));
+        assertEquals(INT, typeOfBitwiseComplementOf("Short"));
+    }
+
+    @Test
+    void typeOfBitwiseComplementOfIntAndLongIsTheTypeOfTheOperand() {
+        assertEquals(INT, typeOfBitwiseComplementOf("int"));
+        assertEquals(LONG, typeOfBitwiseComplementOf("long"));
+        assertEquals(LONG, typeOfBitwiseComplementOf("Long"));
     }
 }
