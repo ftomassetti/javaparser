@@ -43,9 +43,11 @@ import com.github.javaparser.ast.stmt.YieldStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.logic.InferenceContext;
 import com.github.javaparser.resolution.logic.MethodResolutionLogic;
+import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.model.typesystem.LazyType;
@@ -62,15 +64,18 @@ import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprRe
 import com.github.javaparser.symbolsolver.resolution.promotion.ReferenceConditionalExprHandler;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeInference;
 import com.github.javaparser.utils.Log;
 import com.github.javaparser.utils.Pair;
 import com.google.common.collect.ImmutableList;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 public class TypeExtractor extends DefaultVisitorAdapter {
@@ -415,8 +420,42 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         MethodUsage ref = facade.solveMethodAsUsage(node);
         Log.trace("getType on method call %s resolved to %s", () -> node, () -> ref);
         Log.trace("getType on method call %s return type is %s", () -> node, ref::returnType);
-        return ref.returnType();
         // the type is the return type of the method
+        return inferredReturnType(node, ref.getDeclaration()).orElseGet(ref::returnType);
+    }
+
+    /**
+     * The return type of the invocation of a generic method, with the type arguments inferred as the JLS
+     * specifies (§18.5.2). An argument that is a lambda or a method reference takes part with the type that the
+     * inference made when the method is chosen has given it, if it has one already.
+     *
+     * @return empty when the method is not generic, and in the cases that this inference does not cover yet,
+     *     where the type comes from the inference made when the method is chosen: a lambda or a method reference
+     *     without a type, an invocation that is itself an argument and whose type depends on the method it is an
+     *     argument of, and bounds that the engine cannot resolve
+     */
+    private Optional<ResolvedType> inferredReturnType(MethodCallExpr call, ResolvedMethodDeclaration method) {
+        if (!method.isGeneric() || call.getTypeArguments().isPresent()) {
+            return Optional.empty();
+        }
+        List<ResolvedType> argumentTypes = new ArrayList<>();
+        for (Expression argument : call.getArguments()) {
+            ResolvedType argumentType = facade.getType(argument, false);
+            if (argumentType instanceof LambdaArgumentTypePlaceholder) {
+                return Optional.empty();
+            }
+            argumentTypes.add(argumentType);
+        }
+        UnaryOperator<ResolvedType> asMemberOfReceiver = method.isStatic()
+                ? UnaryOperator.identity()
+                : type -> targetType.asMemberOfReceiver(type, method, call);
+        return new TypeInference(typeSolver)
+                .returnTypeOfInvocation(
+                        method,
+                        asMemberOfReceiver,
+                        argumentTypes,
+                        targetType.inAssignmentContext(call),
+                        targetType.isArgumentOrResultOfLambda(call));
     }
 
     @Override

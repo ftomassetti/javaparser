@@ -54,11 +54,13 @@ public class TypeSubtypeOfType extends ConstraintFormula {
 
     @Override
     public ReductionResult reduce(BoundSet currentBoundSet) {
-        // A wildcard stands for the type variable that capture conversion would give (§5.1.10): as a subtype it is
-        // known by its upper bound
+        // A wildcard stands for the type variable that capture conversion would give (§5.1.10). It can be the
+        // lower bound of an inference variable; as a subtype of another type it is known by its upper bound.
         if (S.isWildcard()) {
-            return ReductionResult.oneConstraint(
-                    new TypeSubtypeOfType(typeSolver, TypeHelper.upperBoundOfWildcard(S.asWildcard(), typeSolver), T));
+            return T.isInferenceVariable()
+                    ? ReductionResult.oneBound(new SubtypeOfBound(S, T))
+                    : ReductionResult.oneConstraint(new TypeSubtypeOfType(
+                            typeSolver, TypeHelper.upperBoundOfWildcard(S.asWildcard(), typeSolver), T));
         }
 
         // A constraint formula of the form ‹S <: T› is reduced as follows:

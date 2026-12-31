@@ -33,9 +33,13 @@ import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.SubtypeOfBound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.ThrowsBound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.constraintformulas.ExpressionCompatibleWithType;
+import com.github.javaparser.symbolsolver.resolution.typeinference.constraintformulas.TypeCompatibleWithType;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 
 /**
  * The API exposed by the TypeInference subsystem.
@@ -72,6 +76,122 @@ public class TypeInference {
     ///
     /// Public instance methods
     ///
+
+    /**
+     * Infers the type arguments of the invocation of a generic method that provides no explicit type arguments, and
+     * gives the return type of the invocation (JLS §18.5.1 and §18.5.2). The arguments are taken as standalone
+     * expressions, each with its type.
+     *
+     * @param asMemberOfReceiver replaces the type parameters of the class that declares the method by the type
+     *     arguments of the type the method is invoked on
+     * @param targetType the target type of the invocation, when it is a poly expression and the target type is
+     *     known
+     * @param hasUnknownTargetType whether the invocation is a poly expression whose target type is not known. Its
+     *     return type is then given only if the arguments determine it.
+     * @return the return type, or empty when the method is not applicable to the arguments or the inference needs
+     *     something that is not implemented
+     */
+    public Optional<ResolvedType> returnTypeOfInvocation(
+            ResolvedMethodDeclaration method,
+            UnaryOperator<ResolvedType> asMemberOfReceiver,
+            List<ResolvedType> argumentTypes,
+            Optional<ResolvedType> targetType,
+            boolean hasUnknownTargetType) {
+        List<ResolvedTypeParameterDeclaration> Ps = method.getTypeParameters();
+        List<InferenceVariable> alphas = InferenceVariable.instantiate(Ps);
+        // θ = [P1:=α1, ..., Pp:=αp]
+        UnaryOperator<ResolvedType> theta = type -> asMemberOfReceiver.apply(
+                TypeHelper.replaceVariables(type, variable -> inferenceVariableOf(variable, Ps, alphas)));
+
+        // B1: the bounds of the type parameters, and throws α for the ones that appear in the throws clause
+        BoundSet B1 = BoundSet.empty();
+        for (int i = 0; i < Ps.size(); i++) {
+            for (ResolvedTypeParameterDeclaration.Bound bound : Ps.get(i).getBounds()) {
+                B1 = B1.withBound(new SubtypeOfBound(alphas.get(i), theta.apply(bound.getType())));
+            }
+            if (B1.getProperUpperBoundsFor(alphas.get(i)).isEmpty()) {
+                B1 = B1.withBound(new SubtypeOfBound(alphas.get(i), object));
+            }
+            if (appearInThrowsClause(Ps.get(i), method)) {
+                B1 = B1.withBound(new ThrowsBound(alphas.get(i)));
+            }
+        }
+
+        // B2: applicability by loose invocation and then by variable arity invocation (§15.12.2.3, §15.12.2.4)
+        Optional<BoundSet> B2 = Optional.empty();
+        for (boolean variableArity : Arrays.asList(false, true)) {
+            Optional<List<ResolvedType>> Fs = formalParameterTypes(method, argumentTypes.size(), variableArity);
+            if (!B2.isPresent() && Fs.isPresent()) {
+                ConstraintFormulaSet C = ConstraintFormulaSet.empty();
+                for (int i = 0; i < argumentTypes.size(); i++) {
+                    C = C.withConstraint(new TypeCompatibleWithType(
+                            typeSolver,
+                            argumentTypes.get(i),
+                            theta.apply(Fs.get().get(i))));
+                }
+                B2 = Optional.of(B1.incorporate(C.reduce(typeSolver), typeSolver))
+                        .filter(bounds -> !bounds.containsFalse());
+            }
+        }
+        if (!B2.isPresent()) {
+            return Optional.empty();
+        }
+
+        // B3: if the invocation is a poly expression, its return type is compatible with the target type T. When
+        // the return type is an inference variable and T is a primitive type, the variable is resolved in B2.
+        ResolvedType R = theta.apply(method.getReturnType());
+        BoundSet B3 = B2.get();
+        if (hasUnknownTargetType
+                && !TypeHelper.usedInferenceVariables(R).stream().allMatch(B3::hasInstantiationOrProperLowerBound)) {
+            return Optional.empty();
+        }
+        if (targetType.isPresent()
+                && !(R.isInferenceVariable() && targetType.get().isPrimitive())) {
+            BoundSet withTargetType = B3.incorporate(
+                    ConstraintFormulaSet.empty()
+                            .withConstraint(new TypeCompatibleWithType(typeSolver, R, targetType.get()))
+                            .reduce(typeSolver),
+                    typeSolver);
+            if (!withTargetType.containsFalse()) {
+                B3 = withTargetType;
+            }
+        }
+        return B3.performResolution(alphas, typeSolver).map(instantiations -> instantiations.apply(R));
+    }
+
+    /** @return αi for the type variable Pi, and the type itself otherwise */
+    private static ResolvedType inferenceVariableOf(
+            ResolvedType type, List<ResolvedTypeParameterDeclaration> Ps, List<InferenceVariable> alphas) {
+        if (type.isTypeVariable() && type.asTypeParameter().declaredOnMethod()) {
+            for (int i = 0; i < Ps.size(); i++) {
+                if (Ps.get(i).getName().equals(type.asTypeParameter().getName())) {
+                    return alphas.get(i);
+                }
+            }
+        }
+        return type;
+    }
+
+    /**
+     * The types of the formal parameters that receive n arguments: F1, ..., Fn, or for a variable arity
+     * invocation the first n variable arity parameter types (§15.12.2.4). Empty when the method cannot be invoked
+     * with n arguments in this way.
+     */
+    private static Optional<List<ResolvedType>> formalParameterTypes(
+            ResolvedMethodDeclaration method, int n, boolean variableArity) {
+        int declared = method.getNumberOfParams();
+        if (variableArity ? !method.hasVariadicParameter() || n < declared - 1 : n != declared) {
+            return Optional.empty();
+        }
+        List<ResolvedType> types = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            ResolvedType declaredType =
+                    method.getParam(Math.min(i, declared - 1)).getType();
+            boolean isVariableArityArgument = variableArity && i >= declared - 1;
+            types.add(isVariableArityArgument ? declaredType.asArrayType().getComponentType() : declaredType);
+        }
+        return Optional.of(types);
+    }
 
     public Optional<InstantiationSet> instantiationInference(
             MethodCallExpr methodCallExpr, ResolvedMethodDeclaration methodDeclaration) {

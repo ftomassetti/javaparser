@@ -229,7 +229,8 @@ class ConditionalExprTest extends AbstractResolutionTest {
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
-        assertEquals("java.util.List<T>", rt2.describe());
+        // without a target type, the type argument of emptyList() is the bound of its type parameter
+        assertEquals("java.util.List<java.lang.Object>", rt2.describe());
         code = "class A { public void m() { var clazz = true ?  String.class : StringBuilder.class;}}";
         ResolvedType rt5 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
@@ -246,15 +247,15 @@ class ConditionalExprTest extends AbstractResolutionTest {
 
     @Test
     void test_reference_conditional_expression_with_type_variable() {
-        // require that type variable T in the returned type of this method call java.util.Collections.emptyList()
-        // can be translated into String type
+        // the conditional expression has no target type: the type of java.util.Collections.emptyList() is
+        // List<Object>, and the least upper bound of ArrayList<String> and List<Object> is List<?>
         String code =
                 "class A { public void m() { var list = true ? new java.util.ArrayList<String>() : java.util.Collections.emptyList();}}";
         ResolvedType rt3 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
-        assertEquals("java.util.List<java.lang.String>", rt3.describe());
+        assertEquals("java.util.List<?>", rt3.describe());
 
         code =
                 "class A { public void m() { var list = true ?  java.util.Collections.emptyList() : new java.util.ArrayList<String>();}}";
@@ -262,7 +263,7 @@ class ConditionalExprTest extends AbstractResolutionTest {
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
-        assertEquals("java.util.List<java.lang.String>", rt4.describe());
+        assertEquals("java.util.List<?>", rt4.describe());
     }
 
     @Test

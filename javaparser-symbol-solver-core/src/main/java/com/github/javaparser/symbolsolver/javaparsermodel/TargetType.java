@@ -32,11 +32,15 @@ import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.nodeTypes.NodeWithArguments;
+import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import java.util.Optional;
 import java.util.stream.Stream;
 
@@ -67,6 +71,21 @@ class TargetType {
             boolean isOperand = ((ConditionalExpr) parent).getCondition() != expression;
             return isOperand ? of((Expression) parent) : Optional.empty();
         }
+        if (parent instanceof MethodCallExpr) {
+            return typeOfParameter((MethodCallExpr) parent, expression);
+        }
+        return inAssignmentContext(expression);
+    }
+
+    /**
+     * @return the target type of the expression, when it is in an assignment context (JLS §5.2), directly or as an
+     *     operand of a conditional expression that is
+     */
+    Optional<ResolvedType> inAssignmentContext(Expression expression) {
+        Node parent = demandParentNode(expression);
+        if (isParenthesesOrConditionalAround(parent, expression)) {
+            return inAssignmentContext((Expression) parent);
+        }
         if (parent instanceof VariableDeclarator) {
             VariableDeclarator variable = (VariableDeclarator) parent;
             return variable.getType().isVarType()
@@ -82,10 +101,37 @@ class TargetType {
         if (parent instanceof ReturnStmt) {
             return returnTypeOfEnclosingMethod((ReturnStmt) parent);
         }
-        if (parent instanceof MethodCallExpr) {
-            return typeOfParameter((MethodCallExpr) parent, expression);
-        }
         return Optional.empty();
+    }
+
+    /**
+     * Whether the expression is an argument of a method or of a constructor, or what a lambda returns, directly or
+     * as an operand of a conditional expression that is. Its target type then depends on the inference made for
+     * the enclosing invocation.
+     */
+    boolean isArgumentOrResultOfLambda(Expression expression) {
+        Node parent = demandParentNode(expression);
+        if (isParenthesesOrConditionalAround(parent, expression)) {
+            return isArgumentOrResultOfLambda((Expression) parent);
+        }
+        if (parent instanceof ReturnStmt) {
+            return parent.findAncestor(
+                            node -> node instanceof MethodDeclaration || node instanceof LambdaExpr, Node.class)
+                    .filter(node -> node instanceof LambdaExpr)
+                    .isPresent();
+        }
+        if (parent instanceof ExpressionStmt) {
+            return parent.getParentNode()
+                    .filter(node -> node instanceof LambdaExpr)
+                    .isPresent();
+        }
+        return parent instanceof NodeWithArguments
+                && ((NodeWithArguments<?>) parent).getArguments().contains(expression);
+    }
+
+    private static boolean isParenthesesOrConditionalAround(Node parent, Expression expression) {
+        return parent instanceof EnclosedExpr
+                || (parent instanceof ConditionalExpr && ((ConditionalExpr) parent).getCondition() != expression);
     }
 
     private Optional<ResolvedType> returnTypeOfEnclosingMethod(ReturnStmt returnStmt) {
@@ -121,7 +167,7 @@ class TargetType {
      * of the class or interface that declares the method are replaced by the type arguments of the receiver. A
      * wildcard stays as it is, because the solver has no capture conversion (JLS §5.1.10).
      */
-    private ResolvedType asMemberOfReceiver(ResolvedType type, ResolvedMethodDeclaration method, MethodCallExpr call) {
+    ResolvedType asMemberOfReceiver(ResolvedType type, ResolvedMethodDeclaration method, MethodCallExpr call) {
         ResolvedType receiver =
                 call.getScope().isPresent() ? facade.getType(call.getScope().get()) : facade.getTypeOfThisIn(call);
         String declaringType = method.declaringType().getQualifiedName();
@@ -133,11 +179,30 @@ class TargetType {
             if (parameterization.isPresent()) {
                 return parameterization.get().isRawType()
                         ? type.erasure()
-                        : parameterization.get().useThisTypeParametersOnTheGivenType(type);
+                        : TypeHelper.replaceVariables(
+                                type, variable -> valueOfTypeParameter(variable, parameterization.get()));
             }
         }
         // a method of an enclosing class: its type parameters are in scope
         return type;
+    }
+
+    /**
+     * @return the type argument that the parameterized type gives to the type variable, when the variable is a
+     *     type parameter of its class or interface, and the variable itself otherwise
+     */
+    private static ResolvedType valueOfTypeParameter(ResolvedType variable, ResolvedReferenceType parameterized) {
+        if (!variable.isTypeVariable()) {
+            return variable;
+        }
+        ResolvedTypeParameterDeclaration typeParameter = variable.asTypeParameter();
+        boolean isOfTheClass = typeParameter.declaredOnType()
+                && typeParameter.getContainerQualifiedName().equals(parameterized.getQualifiedName());
+        return isOfTheClass
+                ? parameterized
+                        .getGenericParameterByName(typeParameter.getName())
+                        .orElse(variable)
+                : variable;
     }
 
     /** @return the position of the argument in the call, or -1 when the expression is the scope of the call */
