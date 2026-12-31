@@ -388,9 +388,12 @@ class ReflectionRecordDeclarationTest extends AbstractSymbolResolutionTest {
                 cu.getResult().get().findFirst(ObjectCreationExpr.class).get();
 
         assertEquals("GenericBox", constructorInvocation.getType().getNameAsString());
-        assertEquals("box.GenericBox", constructorInvocation.getType().resolve().describe());
         assertEquals(
-                "box.GenericBox", constructorInvocation.calculateResolvedType().describe());
+                "box.GenericBox<java.lang.Integer>",
+                constructorInvocation.getType().resolve().describe());
+        assertEquals(
+                "box.GenericBox<java.lang.Integer>",
+                constructorInvocation.calculateResolvedType().describe());
 
         MethodCallExpr valueCall =
                 Navigator.findMethodCall(cu.getResult().get(), "value").get();

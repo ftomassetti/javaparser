@@ -206,4 +206,30 @@ class InvocationWithFunctionalArgumentsTest extends AbstractResolutionTest {
     void anArgumentOfAnInvocationThatIsNotSolvedIsTypedAlone() {
         assertEquals("int", typeOf("names.size()", "unknown.use(names.size());"));
     }
+
+    @Test
+    void aDiamondThatIsAnArgumentIsInferredWithTheInvocationThatReceivesIt() {
+        String body = "Object o = Optional.of(new ArrayList<>(names));";
+        assertEquals("java.util.ArrayList<java.lang.String>", typeOf("new ArrayList<>(names)", body));
+        assertEquals(
+                "java.util.Optional<java.util.ArrayList<java.lang.String>>",
+                typeOf("Optional.of(new ArrayList<>(names))", body));
+    }
+
+    @Test
+    void anInvocationThatIsAnArgumentOfADiamondIsInferredWithIt() {
+        String body = "Map<String, List<Integer>> copy = new HashMap<>(Collections.emptyMap());";
+        assertEquals(
+                "java.util.Map<java.lang.String, java.util.List<java.lang.Integer>>",
+                typeOf("Collections.emptyMap()", body));
+    }
+
+    @Test
+    void theParameterOfALambdaThatIsAnArgumentOfADiamondIsInferredFromTheTargetType() {
+        String body = "TreeMap<String, Integer> sorted = new TreeMap<>((a, b) -> a.length() - b.length());";
+        assertEquals("java.lang.String", typeOf("a", body));
+        assertEquals(
+                "java.util.TreeMap<java.lang.String, java.lang.Integer>",
+                typeOf("new TreeMap<>((a, b) -> a.length() - b.length())", body));
+    }
 }
