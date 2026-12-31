@@ -193,7 +193,15 @@ final class Comparison {
         NodeFact javac;
         if (samePosition != null) {
             javac = partner(node, nestedTwins, samePosition);
-            // several javac trees at the same position and none of the expected kind: the outermost
+            // No tree of the expected kind has the same range, but one may start there: in "byte b[]" the
+            // array type of JavaParser is only "byte", as the primitive type, and the one of javac is all of it.
+            if (javac == null) {
+                javac = partnerWithSameStart(node, javacInFile);
+                if (javac != null) {
+                    pairedByStart.merge(node.kind, 1, Integer::sum);
+                }
+            }
+            // javac trees at the same position and none of the expected kind: the outermost
             if (javac == null) {
                 javac = samePosition.get(0);
             }
@@ -256,9 +264,10 @@ final class Comparison {
     }
 
     /**
-     * No javac tree has the same range: look for a tree of the expected kind that starts at the same
-     * position. Two known cases: the array type of a varargs parameter (javac includes the dots)
-     * and a cast applied to a method reference (JavaParser ends the cast before the "::").
+     * No javac tree of the expected kind has the same range: look for one that starts at the same
+     * position. Three known cases: the array type of a varargs parameter (javac includes the dots),
+     * a cast applied to a method reference (JavaParser ends the cast before the "::") and the array type
+     * of a variable with the brackets after its name (javac includes the name and the brackets).
      */
     private static NodeFact partnerWithSameStart(NodeFact node, List<NodeFact> javacInFile) {
         List<String> kinds = PARTNERS.getOrDefault(node.kind, Collections.emptyList());

@@ -84,8 +84,7 @@ guava	TYPE	ArrayAccessExpr	ok	1193
 guava	TYPE	ArrayAccessExpr	wrong	1
 guava	TYPE	ArrayCreationExpr	ok	233
 guava	TYPE	ArrayInitializerExpr	ok	189
-guava	TYPE	ArrayType	ok	1292
-guava	TYPE	ArrayType	wrong	6
+guava	TYPE	ArrayType	ok	1298
 guava	TYPE	AssignExpr	ok	4106
 guava	TYPE	BinaryExpr	exception	7
 guava	TYPE	BinaryExpr	ok	9117
