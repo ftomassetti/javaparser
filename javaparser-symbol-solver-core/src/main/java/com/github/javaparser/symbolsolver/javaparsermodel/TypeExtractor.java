@@ -74,6 +74,9 @@ import java.util.stream.Collectors;
 public class TypeExtractor extends DefaultVisitorAdapter {
 
     private static final String JAVA_LANG_STRING = String.class.getCanonicalName();
+    /** The element that an annotation with a single value sets, as in {@code @Target({TYPE})} (JLS §9.7.3). */
+    private static final String SINGLE_ELEMENT_OF_ANNOTATION = "value";
+
     private final ResolvedType stringReferenceType;
 
     private TypeSolver typeSolver;
@@ -127,8 +130,8 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     /**
      * An array initializer has no type of its own: it has the type of the array it initializes (JLS §10.6), which
-     * is the type of the variable, the type of the array creation expression or, for a nested initializer, the
-     * component type of the enclosing one.
+     * is the type of the variable, of the array creation expression or of the annotation element (JLS §9.6.1) or,
+     * for a nested initializer, the component type of the enclosing one.
      */
     @Override
     public ResolvedType visit(ArrayInitializerExpr node, Boolean solveLambdas) {
@@ -145,9 +148,23 @@ public class TypeExtractor extends DefaultVisitorAdapter {
                 return typeOfEnclosingInitializer.asArrayType().getComponentType();
             }
         }
-        // the value of an annotation element
+        if (parent instanceof SingleMemberAnnotationExpr) {
+            return typeOfAnnotationElement((AnnotationExpr) parent, SINGLE_ELEMENT_OF_ANNOTATION);
+        }
+        if (parent instanceof MemberValuePair) {
+            return typeOfAnnotationElement(
+                    (AnnotationExpr) demandParentNode(parent), ((MemberValuePair) parent).getNameAsString());
+        }
         throw new UnsupportedOperationException(
                 "Array initializer in " + parent.getClass().getCanonicalName());
+    }
+
+    private ResolvedType typeOfAnnotationElement(AnnotationExpr annotation, String elementName) {
+        return annotation.resolve().getAnnotationMembers().stream()
+                .filter(element -> element.getName().equals(elementName))
+                .findFirst()
+                .orElseThrow(() -> new UnsolvedSymbolException(elementName))
+                .getType();
     }
 
     @Override

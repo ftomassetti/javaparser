@@ -17,8 +17,7 @@ commons-lang	NAME	NameExpr	ok	24308
 commons-lang	NAME	NameExpr	wrong	4
 commons-lang	TYPE	ArrayAccessExpr	ok	688
 commons-lang	TYPE	ArrayCreationExpr	ok	101
-commons-lang	TYPE	ArrayInitializerExpr	exception	1
-commons-lang	TYPE	ArrayInitializerExpr	ok	393
+commons-lang	TYPE	ArrayInitializerExpr	ok	394
 commons-lang	TYPE	ArrayType	ok	1547
 commons-lang	TYPE	AssignExpr	ok	1689
 commons-lang	TYPE	BinaryExpr	ok	5700
@@ -89,8 +88,7 @@ guava	NAME	NameExpr	wrong	261
 guava	TYPE	ArrayAccessExpr	ok	1193
 guava	TYPE	ArrayAccessExpr	wrong	1
 guava	TYPE	ArrayCreationExpr	ok	233
-guava	TYPE	ArrayInitializerExpr	exception	114
-guava	TYPE	ArrayInitializerExpr	ok	75
+guava	TYPE	ArrayInitializerExpr	ok	189
 guava	TYPE	ArrayType	ok	1298
 guava	TYPE	AssignExpr	ok	4106
 guava	TYPE	BinaryExpr	exception	5
@@ -170,8 +168,7 @@ jool	TYPE	ArrayAccessExpr	exception	20
 jool	TYPE	ArrayAccessExpr	ok	71
 jool	TYPE	ArrayAccessExpr	wrong	61
 jool	TYPE	ArrayCreationExpr	ok	38
-jool	TYPE	ArrayInitializerExpr	exception	32
-jool	TYPE	ArrayInitializerExpr	ok	33
+jool	TYPE	ArrayInitializerExpr	ok	65
 jool	TYPE	ArrayType	ok	91
 jool	TYPE	AssignExpr	exception	4
 jool	TYPE	AssignExpr	ok	627
@@ -233,7 +230,7 @@ spring-petclinic	CALL	MethodReferenceExpr	ok	1
 spring-petclinic	CALL	ObjectCreationExpr	ok	22
 spring-petclinic	NAME	FieldAccessExpr	ok	59
 spring-petclinic	NAME	NameExpr	ok	341
-spring-petclinic	TYPE	ArrayInitializerExpr	exception	1
+spring-petclinic	TYPE	ArrayInitializerExpr	ok	1
 spring-petclinic	TYPE	ArrayType	ok	1
 spring-petclinic	TYPE	AssignExpr	ok	23
 spring-petclinic	TYPE	BinaryExpr	ok	62
