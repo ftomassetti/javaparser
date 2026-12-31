@@ -111,7 +111,8 @@ public class TypeInference {
      * @param hasUnknownTargetType whether the call has a target type that is not given: it is an argument of an
      *     invocation that is inferred later. The type parameters that the arguments do not determine then stay in
      *     the return type.
-     * @return the invocation types, or empty when the bounds cannot be resolved
+     * @return the invocation types by call, a map that compares its keys by identity; or empty when the bounds
+     *     cannot be resolved
      */
     public Optional<Map<Expression, InvocationType>> invocationTypes(
             Expression call,
@@ -168,6 +169,8 @@ public class TypeInference {
         final List<InferenceVariable> alphas;
         final List<ResolvedType> formalParameterTypes = new ArrayList<>();
         ResolvedType returnType;
+        /** Whether an argument is of a raw type where a parameterized type is expected (§5.1.9). */
+        boolean needsUncheckedConversion;
 
         Site(Expression call, ResolvedMethodLikeDeclaration method, List<InferenceVariable> alphas) {
             this.call = call;
@@ -245,7 +248,8 @@ public class TypeInference {
             List<InferenceVariable> all = new ArrayList<>();
             sites.forEach(site -> all.addAll(site.alphas));
             return bounds.resolve(all, typeSolver).map(resolved -> {
-                Map<Expression, InvocationType> types = new LinkedHashMap<>();
+                // by identity: two calls written in the same way are equal as nodes
+                Map<Expression, InvocationType> types = new IdentityHashMap<>();
                 for (Site site : sites) {
                     types.put(
                             site.call,
@@ -259,6 +263,22 @@ public class TypeInference {
                 }
                 return types;
             });
+        }
+
+        /** Whether S is a subtype of the raw type of the parameterized type F only, or an array of such types. */
+        private boolean needsUncheckedConversion(ResolvedType S, ResolvedType F) {
+            if (S.isArray() && F.isArray()) {
+                return needsUncheckedConversion(
+                        S.asArrayType().getComponentType(), F.asArrayType().getComponentType());
+            }
+            boolean isParameterized = F.isReferenceType()
+                    && !F.asReferenceType().typeParametersValues().isEmpty()
+                    && !F.asReferenceType().isRawType();
+            return isParameterized
+                    && S.isReferenceType()
+                    && TypeHelper.findSupertype(S, F.asReferenceType().getQualifiedName())
+                            .filter(ResolvedReferenceType::isRawType)
+                            .isPresent();
         }
 
         /**
@@ -321,6 +341,13 @@ public class TypeInference {
             site.returnType =
                     facade.returnTypeGivenByTheCall(call, method).orElseGet(() -> theta.apply(method.getReturnType()));
             constrainArguments(site, call.getArguments(), theta, variableArity);
+            if (site.needsUncheckedConversion) {
+                // the return type is then the erasure of the one of the method (§15.12.2.6)
+                ResolvedType declared = method.getReturnType();
+                site.returnType = receiver.map(type -> TargetType.asMemberOf(declared, type))
+                        .orElse(declared)
+                        .erasure();
+            }
             return site;
         }
 
@@ -382,7 +409,7 @@ public class TypeInference {
             List<ResolvedType> Fs = formalParameterTypes(candidate.method, arguments.size(), variableArity)
                     .orElseThrow(() -> new IllegalArgumentException(candidate.method.getName()));
             for (int i = 0; i < arguments.size(); i++) {
-                constrain(arguments.get(i), theta.apply(Fs.get(i)));
+                constrain(arguments.get(i), theta.apply(Fs.get(i)), false);
             }
             while (!functionalArguments.isEmpty() && !bounds.containsFalse()) {
                 FunctionalArgument argument = functionalArguments.poll();
@@ -499,12 +526,18 @@ public class TypeInference {
             for (int i = 0; i < arguments.size(); i++) {
                 ResolvedType F = theta.apply(Fs.get(i));
                 site.formalParameterTypes.add(F);
-                constrain(arguments.get(i), F);
+                site.needsUncheckedConversion |= constrain(arguments.get(i), F, false);
             }
         }
 
-        /** ‹expression → T› (§18.2.1) */
-        private void constrain(Expression expression, ResolvedType T) {
+        /**
+         * ‹expression → T› (§18.2.1)
+         *
+         * @param isResultOfLambda a result of a lambda keeps its captured type when it is the lower bound of an
+         *     inference variable, where an argument is taken by the upper bound of that type: see {@link #capture}
+         * @return whether the expression is compatible with T by an unchecked conversion (§5.1.9)
+         */
+        private boolean constrain(Expression expression, ResolvedType T, boolean isResultOfLambda) {
             Expression e = withoutParentheses(expression);
             if (e instanceof LambdaExpr || e instanceof MethodReferenceExpr) {
                 ResolvedType ground = groundTargetType(e, T);
@@ -514,21 +547,27 @@ public class TypeInference {
                 }
                 constrainByDeclaredParameters(e, ground);
                 functionalArguments.add(new FunctionalArgument(e, ground));
-                return;
+                return false;
             }
             if (e instanceof ConditionalExpr) {
-                constrain(((ConditionalExpr) e).getThenExpr(), T);
-                constrain(((ConditionalExpr) e).getElseExpr(), T);
-                return;
+                boolean uncheckedThen = constrain(((ConditionalExpr) e).getThenExpr(), T, isResultOfLambda);
+                boolean uncheckedElse = constrain(((ConditionalExpr) e).getElseExpr(), T, isResultOfLambda);
+                return uncheckedThen || uncheckedElse;
             }
             Optional<Site> nested = TargetType.isInferredInvocation(e) ? add(e) : Optional.empty();
             ResolvedType S = nested.isPresent() ? nested.get().returnType : facade.getType(e);
             if (S.isVoid() && forApplicability) {
                 bounds = bounds.withBound(Bound.falseBound());
             }
-            if (!S.isVoid()) {
+            boolean staysCaptured = isResultOfLambda
+                    && T.isInferenceVariable()
+                    && (S.isWildcard() || S instanceof ResolvedCapturedType);
+            if (staysCaptured) {
+                bounds = incorporated(new TypeSubtypeOfType(typeSolver, S, T));
+            } else if (!S.isVoid()) {
                 bounds = incorporated(new TypeCompatibleWithType(typeSolver, capture(S), T));
             }
+            return needsUncheckedConversion(S, T);
         }
 
         /**
@@ -639,7 +678,7 @@ public class TypeInference {
                     && new IntegralConstantEvaluator(typeSolver)
                             .isIntConstantRepresentableIn(facade.getType(e, false), e, R.asPrimitive());
             if (!isNarrowedConstant) {
-                constrain(result, R);
+                constrain(result, R, true);
             }
         }
 
