@@ -21,7 +21,6 @@
 package com.github.javaparser.resolution.logic;
 
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -45,10 +44,10 @@ public class InferenceVariableType implements ResolvedType {
 
     private int id;
 
-    private ResolvedTypeParameterDeclaration correspondingTp;
+    private ResolvedTypeVariable correspondingTypeVariable;
 
-    public void setCorrespondingTp(ResolvedTypeParameterDeclaration correspondingTp) {
-        this.correspondingTp = correspondingTp;
+    public void setCorrespondingTypeVariable(ResolvedTypeVariable correspondingTypeVariable) {
+        this.correspondingTypeVariable = correspondingTypeVariable;
     }
 
     private Set<ResolvedType> equivalentTypes = new LinkedHashSet<>();
@@ -110,10 +109,10 @@ public class InferenceVariableType implements ResolvedType {
     public ResolvedType equivalentType() {
         Set<ResolvedType> concreteEquivalent = concreteEquivalentTypesAlsoIndirectly(new LinkedHashSet<>(), this);
         if (concreteEquivalent.isEmpty()) {
-            if (correspondingTp == null) {
+            if (correspondingTypeVariable == null) {
                 return new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject());
             }
-            return new ResolvedTypeVariable(correspondingTp);
+            return correspondingTypeVariable;
         }
         if (concreteEquivalent.size() == 1) {
             return concreteEquivalent.iterator().next();
@@ -148,7 +147,7 @@ public class InferenceVariableType implements ResolvedType {
         }
         if (type.isWildcard()) {
             ResolvedWildcard wildcardType = type.asWildcard();
-            return hasInferenceVariables(wildcardType.getBoundedType());
+            return wildcardType.isBounded() && hasInferenceVariables(wildcardType.getBoundedType());
         }
         return false;
     }

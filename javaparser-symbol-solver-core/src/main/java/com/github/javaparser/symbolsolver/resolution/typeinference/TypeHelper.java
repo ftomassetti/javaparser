@@ -135,11 +135,17 @@ public class TypeHelper {
     /**
      * Whether the proper type S is a subtype of the proper type T (JLS §4.10). Type variables are dealt with here:
      * a type variable is a subtype of itself and of the supertypes of its bounds, and only a type variable or the
-     * null type can be a subtype of a type variable. The other types are left to
+     * null type can be a subtype of a type variable, unless it is a captured one with a lower bound: the subtypes of
+     * that bound are its subtypes too (JLS §4.10.2). The other types are left to
      * {@link ResolvedType#isAssignableBy(ResolvedType)}.
      */
     public static boolean isSubtype(ResolvedType s, ResolvedType t) {
         if (s.isNull() || s.equals(t)) {
+            return true;
+        }
+        if (t instanceof ResolvedCapturedType
+                && t.asTypeParameter().hasLowerBound()
+                && isSubtype(s, t.asTypeParameter().getLowerBound())) {
             return true;
         }
         if (s.isTypeVariable()) {

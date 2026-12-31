@@ -27,6 +27,7 @@ import com.github.javaparser.Range;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.*;
+import com.github.javaparser.ast.nodeTypes.NodeWithArguments;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.type.ArrayType;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
@@ -131,7 +132,7 @@ public class JavaParserExtract {
                 return null;
             }
             Expression e = (Expression) n;
-            type = answer(() -> JavaParserNames.type(e.calculateResolvedType()));
+            type = answer(() -> JavaParserNames.type(typeRecordedByJavac(e, e.calculateResolvedType())));
             if (e instanceof NameExpr) {
                 declaration = answer(() -> JavaParserNames.value(((NameExpr) e).resolve()));
             } else if (e instanceof FieldAccessExpr) {
@@ -149,6 +150,27 @@ public class JavaParserExtract {
             return null;
         }
         return new NodeFact(file, r, n.getClass().getSimpleName(), type, declaration, flags(n));
+    }
+
+    /**
+     * For a method call that is an argument, javac records the upper bound of a captured type instead of the captured
+     * type itself (JDK-6391995), while JLS §15.12.3 gives it the captured type, as everywhere else.
+     */
+    private static ResolvedType typeRecordedByJavac(Expression expression, ResolvedType type) {
+        return type instanceof ResolvedCapturedType && expression instanceof MethodCallExpr && isArgument(expression)
+                ? ((ResolvedCapturedType) type).getUpperBound()
+                : type;
+    }
+
+    /** Whether the expression is an argument, directly or as an operand of a conditional expression that is. */
+    private static boolean isArgument(Expression expression) {
+        Node parent = expression.getParentNode().get();
+        if (parent instanceof EnclosedExpr
+                || (parent instanceof ConditionalExpr && ((ConditionalExpr) parent).getCondition() != expression)) {
+            return isArgument((Expression) parent);
+        }
+        return parent instanceof NodeWithArguments
+                && ((NodeWithArguments<?>) parent).getArguments().stream().anyMatch(argument -> argument == expression);
     }
 
     private static String flags(Node n) {

@@ -28,6 +28,7 @@ import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.NullType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
+import com.github.javaparser.resolution.types.ResolvedCapturedType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
@@ -276,12 +277,15 @@ public class LeastUpperBoundLogic {
     }
 
     /*
-     * A wildcard is not a type, but it is what the solver gives where capture conversion (JLS 5.1.10) would give a
-     * fresh type variable. The supertypes of that type variable are its upper bound and the supertypes of the
-     * bound, so the lub with other types is the one of the bound: the bound of the wildcard, or Object for ? and
-     * for ? super T (the bound of the type parameter is not known here).
+     * The supertypes of a captured type variable (JLS 5.1.10) are its upper bounds and their supertypes, so its lub
+     * with other types is the one of its upper bound. A wildcard is not a type, but some types that the solver
+     * computes still have one where capture conversion would give a fresh type variable: its bound is used too, or
+     * Object for ? and for ? super T (the bound of the type parameter is not known here).
      */
     private ResolvedType upperBoundOfWildcard(ResolvedType type) {
+        if (type instanceof ResolvedCapturedType) {
+            return concreteType(((ResolvedCapturedType) type).getUpperBound());
+        }
         if (!type.isWildcard()) {
             return type;
         }

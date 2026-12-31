@@ -43,3 +43,8 @@ Each answer of the solver is one of:
 - `unsolved`: `UnsolvedSymbolException`
 - `exception`: any other exception
 - `n/a`: javac has no answer to compare with
+
+A captured type variable (JLS §5.1.10) is written on both sides as the wildcard it captures. javac
+records the type of a method call that is an argument as the upper bound of its captured type
+(JDK-6391995), against JLS §15.12.3: for those calls the upper bound of the type given by the solver
+is compared.
