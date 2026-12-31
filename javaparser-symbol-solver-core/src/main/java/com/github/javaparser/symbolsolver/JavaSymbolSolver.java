@@ -58,6 +58,8 @@ import java.util.Optional;
  */
 public class JavaSymbolSolver implements SymbolResolver {
 
+    private static final String QUALIFIED_NAME_SEPARATOR = ".";
+
     /*
      * add possibility to resolve array.length #1695
      */
@@ -291,8 +293,7 @@ public class JavaSymbolSolver implements SymbolResolver {
             }
         }
         if (node instanceof FieldAccessExpr) {
-            SymbolReference<? extends ResolvedValueDeclaration> result =
-                    JavaParserFacade.get(typeSolver).solve((FieldAccessExpr) node);
+            SymbolReference<? extends ResolvedValueDeclaration> result = solveAsField((FieldAccessExpr) node);
             if (result.isSolved()) {
                 if (resultClass.isInstance(result.getCorrespondingDeclaration())) {
                     return resultClass.cast(result.getCorrespondingDeclaration());
@@ -305,6 +306,11 @@ public class JavaSymbolSolver implements SymbolResolver {
                             return resultClass.cast(ArrayLengthValueDeclaration.INSTANCE);
                         }
                     }
+                }
+                // JLS 6.5: a qualified name may denote a type, as Map.Entry in Map.Entry.comparingByKey()
+                Optional<ResolvedReferenceTypeDeclaration> type = solveAsTypeName((FieldAccessExpr) node);
+                if (type.isPresent() && resultClass.isInstance(type.get())) {
+                    return resultClass.cast(type.get());
                 }
                 throw new UnsolvedSymbolException(
                         "We are unable to find the value declaration corresponding to " + node);
@@ -483,6 +489,49 @@ public class JavaSymbolSolver implements SymbolResolver {
             }
         };
         return Optional.of(resolvedParameterDeclaration);
+    }
+
+    /**
+     * The field that a field access expression denotes. It is unsolved also when what is on the left of the dot
+     * is not an expression, as the package in {@code java.util.Collections}.
+     */
+    private SymbolReference<? extends ResolvedValueDeclaration> solveAsField(FieldAccessExpr fieldAccessExpr) {
+        try {
+            return JavaParserFacade.get(typeSolver).solve(fieldAccessExpr);
+        } catch (UnsolvedSymbolException e) {
+            return SymbolReference.unsolved();
+        }
+    }
+
+    /**
+     * The type that a qualified name denotes, if it denotes one.
+     */
+    private Optional<ResolvedReferenceTypeDeclaration> solveAsTypeName(FieldAccessExpr fieldAccessExpr) {
+        Optional<String> name = qualifiedName(fieldAccessExpr);
+        if (!name.isPresent()) {
+            return Optional.empty();
+        }
+        SymbolReference<ResolvedTypeDeclaration> type =
+                JavaParserFactory.getContext(fieldAccessExpr, typeSolver).solveType(name.get());
+        if (type.isSolved() && type.getCorrespondingDeclaration().isReferenceType()) {
+            return Optional.of(type.getCorrespondingDeclaration().asReferenceType());
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The name written by an expression made only of names separated by dots, as {@code java.util.Map.Entry}.
+     */
+    private static Optional<String> qualifiedName(Expression expression) {
+        if (expression.isNameExpr()) {
+            return Optional.of(expression.asNameExpr().getNameAsString());
+        }
+        if (expression.isFieldAccessExpr()) {
+            FieldAccessExpr fieldAccessExpr = expression.asFieldAccessExpr();
+            return qualifiedName(fieldAccessExpr.getScope())
+                    .map(scope -> scope + QUALIFIED_NAME_SEPARATOR + fieldAccessExpr.getNameAsString());
+        }
+        return Optional.empty();
     }
 
     @Override
