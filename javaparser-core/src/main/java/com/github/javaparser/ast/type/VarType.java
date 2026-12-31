@@ -36,13 +36,16 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.VarTypeMetaModel;
 import com.github.javaparser.resolution.Context;
-import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
-import com.github.javaparser.resolution.types.ResolvedArrayType;
+import com.github.javaparser.resolution.types.ResolvedIntersectionType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
-import java.util.List;
+import com.github.javaparser.resolution.types.UpwardProjection;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * <h1>A type called "var" waiting for Java to infer it.</h1>
@@ -55,6 +58,8 @@ import java.util.function.Consumer;
 public class VarType extends Type {
 
     private static final String JAVA_LANG_OBJECT = Object.class.getCanonicalName();
+
+    private static final String JAVA_LANG_ITERABLE = Iterable.class.getCanonicalName();
 
     @AllFieldsConstructor
     public VarType() {
@@ -146,32 +151,68 @@ public class VarType extends Type {
             // for-each statement (e.g. `for(var i : expr)`).
             Optional<ForEachStmt> forEachStmt = forEachStmtWithVariableDeclarator(variableDeclarator);
             if (forEachStmt.isPresent()) {
-                Expression iterable = forEachStmt.get().getIterable();
-                ResolvedType iterType = iterable.calculateResolvedType();
-                if (iterType instanceof ResolvedArrayType) {
-                    // The type of a variable in a for-each loop with an array
-                    // is the component type of the array.
-                    return ((ResolvedArrayType) iterType).getComponentType();
-                }
-                if (iterType.isReferenceType()) {
-                    // The type of a variable in a for-each loop with an
-                    // Iterable with parameter type
-                    List<ResolvedType> parametersType =
-                            iterType.asReferenceType().typeParametersMap().getTypes();
-                    if (parametersType.isEmpty()) {
-                        Optional<ResolvedTypeDeclaration> oObjectDeclaration =
-                                context.solveType(JAVA_LANG_OBJECT).getDeclaration();
-                        return oObjectDeclaration
-                                .map(decl -> ReferenceTypeImpl.undeterminedParameters(decl.asReferenceType()))
-                                .orElseThrow(() -> new UnsupportedOperationException());
-                    }
-                    return parametersType.get(0);
-                }
+                ResolvedType iterableType =
+                        forEachStmt.get().getIterable().calculateResolvedType().capture();
+                return UpwardProjection.of(elementType(iterableType, context));
             }
         }
         return initializer
                 .map(Expression::calculateResolvedType)
+                .map(UpwardProjection::of)
                 .orElseThrow(() -> new IllegalStateException("Cannot resolve `var` which has no initializer."));
+    }
+
+    /** The type of the elements an enhanced for iterates on (JLS §14.14.2). */
+    private static ResolvedType elementType(ResolvedType iterableType, Context context) {
+        if (iterableType.isArray()) {
+            return iterableType.asArrayType().getComponentType();
+        }
+        return iterableSupertype(iterableType)
+                .orElseThrow(() -> new IllegalStateException("Neither an array nor an Iterable: " + iterableType))
+                .typeParametersValues()
+                .stream()
+                .findFirst()
+                .orElseGet(() -> object(context));
+    }
+
+    private static ResolvedType object(Context context) {
+        return context.solveType(JAVA_LANG_OBJECT)
+                .getDeclaration()
+                .map(declaration -> ReferenceTypeImpl.undeterminedParameters(declaration.asReferenceType()))
+                .orElseThrow(UnsupportedOperationException::new);
+    }
+
+    private static Optional<ResolvedReferenceType> iterableSupertype(ResolvedType type) {
+        if (type.isConstraint()) {
+            return iterableSupertype(type.asConstraintType().getBound());
+        }
+        if (type.isTypeVariable()) {
+            return firstIterableSupertype(type.asTypeParameter().getBounds().stream()
+                    .filter(ResolvedTypeParameterDeclaration.Bound::isExtends)
+                    .map(ResolvedTypeParameterDeclaration.Bound::getType));
+        }
+        if (type instanceof ResolvedIntersectionType) {
+            return firstIterableSupertype(((ResolvedIntersectionType) type).getElements().stream());
+        }
+        if (!type.isReferenceType()) {
+            return Optional.empty();
+        }
+        ResolvedReferenceType referenceType = type.asReferenceType();
+        // The supertypes of a raw type are raw too (JLS §4.8)
+        UnaryOperator<ResolvedType> asSupertypeOfThis =
+                referenceType.isRawType() ? ResolvedType::erasure : UnaryOperator.identity();
+        return Stream.concat(Stream.of(referenceType), referenceType.getAllAncestors().stream())
+                .filter(supertype -> supertype.getQualifiedName().equals(JAVA_LANG_ITERABLE))
+                .findFirst()
+                .map(asSupertypeOfThis)
+                .map(ResolvedType::asReferenceType);
+    }
+
+    private static Optional<ResolvedReferenceType> firstIterableSupertype(Stream<ResolvedType> types) {
+        return types.map(VarType::iterableSupertype)
+                .filter(Optional::isPresent)
+                .map(Optional::get)
+                .findFirst();
     }
 
     private Optional<ForEachStmt> forEachStmtWithVariableDeclarator(VariableDeclarator variableDeclarator) {
