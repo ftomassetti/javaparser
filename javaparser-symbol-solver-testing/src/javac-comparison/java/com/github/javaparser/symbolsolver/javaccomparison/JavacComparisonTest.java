@@ -45,13 +45,6 @@ import org.junit.jupiter.api.Test;
 @Tag("JavacComparison")
 class JavacComparisonTest {
 
-    /**
-     * A known defect of the solver, to be brought to zero when it is fixed: a few answers on jool
-     * depend on the identity hash codes of the objects involved, which change from one run to the
-     * next, so the counts of a project move by a few units between two runs of the same code.
-     */
-    private static final int UNSTABLE_ANSWERS = 5;
-
     private static final Path ROOT = Paths.get("src/javac-comparison").toAbsolutePath();
     private static final Path WORK = ROOT.resolve("corpus/work");
     private static final Path BASELINE = ROOT.resolve("baseline.tsv");
@@ -113,10 +106,10 @@ class JavacComparisonTest {
                 }
                 int okBefore = before.getOrDefault(project + " " + fact + " " + Category.OK.label, 0);
                 int wrongBefore = before.getOrDefault(project + " " + fact + " " + Category.WRONG.label, 0);
-                if (ok < okBefore - UNSTABLE_ANSWERS) {
+                if (ok < okBefore) {
                     result.add(project + " " + fact + ": ok was " + okBefore + ", is " + ok);
                 }
-                if (wrong > wrongBefore + UNSTABLE_ANSWERS) {
+                if (wrong > wrongBefore) {
                     result.add(project + " " + fact + ": wrong was " + wrongBefore + ", is " + wrong);
                 }
             }

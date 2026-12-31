@@ -28,7 +28,7 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -105,7 +105,7 @@ public class ConstructorResolutionLogic {
         if (constructor.getNumberOfParams() != argumentsTypes.size()) {
             return false;
         }
-        Map<String, ResolvedType> matchedParameters = new HashMap<>();
+        Map<String, ResolvedType> matchedParameters = new LinkedHashMap<>();
         boolean needForWildCardTolerance = false;
         for (int i = 0; i < constructor.getNumberOfParams(); i++) {
             ResolvedType expectedType = constructor.getParam(i).getType();
