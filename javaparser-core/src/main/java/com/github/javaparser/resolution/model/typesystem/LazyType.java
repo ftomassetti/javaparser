@@ -139,4 +139,9 @@ public class LazyType implements ResolvedType {
     public boolean isAssignableBy(ResolvedType other) {
         return getType().isAssignableBy(other);
     }
+
+    @Override
+    public ResolvedType capture() {
+        return getType().capture();
+    }
 }
