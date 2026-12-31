@@ -17,7 +17,8 @@ commons-lang	NAME	NameExpr	ok	24308
 commons-lang	NAME	NameExpr	wrong	4
 commons-lang	TYPE	ArrayAccessExpr	ok	688
 commons-lang	TYPE	ArrayCreationExpr	ok	101
-commons-lang	TYPE	ArrayInitializerExpr	exception	394
+commons-lang	TYPE	ArrayInitializerExpr	exception	1
+commons-lang	TYPE	ArrayInitializerExpr	ok	393
 commons-lang	TYPE	ArrayType	ok	1547
 commons-lang	TYPE	AssignExpr	ok	1689
 commons-lang	TYPE	BinaryExpr	ok	5700
@@ -90,7 +91,8 @@ guava	NAME	NameExpr	wrong	261
 guava	TYPE	ArrayAccessExpr	ok	1193
 guava	TYPE	ArrayAccessExpr	wrong	1
 guava	TYPE	ArrayCreationExpr	ok	233
-guava	TYPE	ArrayInitializerExpr	exception	189
+guava	TYPE	ArrayInitializerExpr	exception	114
+guava	TYPE	ArrayInitializerExpr	ok	75
 guava	TYPE	ArrayType	ok	1298
 guava	TYPE	AssignExpr	ok	4105
 guava	TYPE	AssignExpr	wrong	1
@@ -172,7 +174,8 @@ jool	NAME	NameExpr	ok	31027
 jool	TYPE	ArrayAccessExpr	ok	71
 jool	TYPE	ArrayAccessExpr	wrong	81
 jool	TYPE	ArrayCreationExpr	ok	38
-jool	TYPE	ArrayInitializerExpr	exception	65
+jool	TYPE	ArrayInitializerExpr	exception	32
+jool	TYPE	ArrayInitializerExpr	ok	33
 jool	TYPE	ArrayType	ok	91
 jool	TYPE	AssignExpr	ok	627
 jool	TYPE	AssignExpr	wrong	19
