@@ -62,6 +62,10 @@ final class JavaParserNames {
         if (t.isInferenceVariable() || t instanceof InferenceVariableType) {
             return Answer.INFERENCE_VARIABLE;
         }
+        if (t instanceof ResolvedCapturedType) {
+            // captured wildcard: compare as the wildcard it captures, as JavacNames does
+            return type(((ResolvedCapturedType) t).getWildcard(), depth + 1);
+        }
         if (t.isTypeVariable()) {
             return t.asTypeParameter().getName();
         }
