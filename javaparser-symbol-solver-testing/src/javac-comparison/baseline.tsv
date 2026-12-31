@@ -71,9 +71,9 @@ guava	TYPE	InstanceOfExpr	ok	629
 guava	TYPE	IntegerLiteralExpr	ok	6769
 guava	TYPE	LambdaExpr	ok	202
 guava	TYPE	LongLiteralExpr	ok	271
-guava	TYPE	MethodCallExpr	ok	25297
+guava	TYPE	MethodCallExpr	ok	25308
 guava	TYPE	MethodCallExpr	unsolved	14
-guava	TYPE	MethodCallExpr	wrong	15
+guava	TYPE	MethodCallExpr	wrong	4
 guava	TYPE	MethodReferenceExpr	ok	167
 guava	TYPE	NameExpr	n/a	22
 guava	TYPE	NameExpr	ok	49484
@@ -111,11 +111,10 @@ jool	TYPE	EnclosedExpr	ok	348
 jool	TYPE	FieldAccessExpr	ok	5809
 jool	TYPE	InstanceOfExpr	ok	34
 jool	TYPE	IntegerLiteralExpr	ok	619
-jool	TYPE	LambdaExpr	ok	2512
-jool	TYPE	LambdaExpr	wrong	11
+jool	TYPE	LambdaExpr	ok	2523
 jool	TYPE	LongLiteralExpr	ok	37
-jool	TYPE	MethodCallExpr	ok	11420
-jool	TYPE	MethodCallExpr	wrong	34
+jool	TYPE	MethodCallExpr	ok	11449
+jool	TYPE	MethodCallExpr	wrong	5
 jool	TYPE	MethodReferenceExpr	ok	166
 jool	TYPE	MethodReferenceExpr	wrong	4
 jool	TYPE	NameExpr	ok	31027
