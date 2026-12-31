@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
@@ -52,5 +53,62 @@ class TypeParameterSubstitutionTest extends AbstractResolutionTest {
                         .get()
                         .calculateResolvedType()
                         .describe());
+    }
+
+    @Test
+    void theTypeParametersAreReplacedAllAtOnce() {
+        // Pair<B, A> gives B to A and A to B
+        assertEquals("Base<B, A>", typeOfFirstCall("Pair<B, A> p", "p.self()"));
+        assertEquals("java.util.List<B>", typeOfFirstCall("Pair<B, A> p", "p.list()"));
+    }
+
+    @Test
+    void aTypeArgumentCanBeAWildcardOnTheTypeParameterItReplaces() {
+        assertEquals("java.util.List<? extends A>", typeOfFirstCall("Pair<? extends A, B> p", "p.list()"));
+    }
+
+    @Test
+    void theComponentTypeOfAnArrayIsReplaced() {
+        assertEquals("java.lang.String[]", typeOfFirstCall("Pair<String, B> p", "p.array()"));
+    }
+
+    @Test
+    void anInheritedArrayIsPassedToAMethodThatExpectsIt() {
+        assertEquals("int", typeOfFirstCall("int i", "size(lists())"));
+    }
+
+    @Test
+    void theReceiverCanHaveAWildcardOnAnotherTypeParameterWithTheSameName() {
+        String code = "import java.util.*; class Builder<N> { List<N> order; N first; }"
+                + " class Network<N> { Network(Builder<? super N> builder) { Object o = %s; } }";
+        assertEquals("java.util.List<? super N>", typeOfFirstFieldAccess(String.format(code, "builder.order")));
+        assertEquals("? super N", typeOfFirstFieldAccess(String.format(code, "builder.first")));
+    }
+
+    @Test
+    void theTypeParametersOfTheSupertypeAreSwapped() {
+        String code = "class Base<K, V> { Base<K, V> self; } class Inverse<K, V> extends Base<V, K> {"
+                + " Object o = this.self; }";
+        assertEquals("Base<V, K>", typeOfFirstFieldAccess(code));
+    }
+
+    private static String typeOfFirstFieldAccess(String code) {
+        return StaticJavaParser.parse(code)
+                .findFirst(FieldAccessExpr.class)
+                .get()
+                .calculateResolvedType()
+                .describe();
+    }
+
+    private static String typeOfFirstCall(String parameter, String call) {
+        String code = "import java.util.*; class Base<X, Y> { Base<X, Y> self() { return this; }"
+                + " List<X> list() { return null; } X[] array() { return null; } List<X>[] lists() { return null; } }"
+                + " class Pair<A, B> extends Base<A, B> { int size(List<A>[] lists) { return 0; } void m(" + parameter
+                + ") { " + call + "; } }";
+        return StaticJavaParser.parse(code)
+                .findFirst(MethodCallExpr.class)
+                .get()
+                .calculateResolvedType()
+                .describe();
     }
 }
