@@ -124,9 +124,10 @@ class Issue5542Test extends AbstractResolutionTest {
         assertEquals("java.lang.Object", typeOf("Function<Boolean, Object> f = p -> c ? o : p;"));
     }
 
+    // The body of the lambda has a target type, the result of the function: the conditional expression takes it
     @Test
     void lambdaParameterAndString() {
-        assertEquals("java.lang.String", typeOf("Function<String, Object> f = p -> c ? p : str;"));
+        assertEquals("java.lang.Object", typeOf("Function<String, Object> f = p -> c ? p : str;"));
     }
 
     @Test

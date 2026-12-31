@@ -946,14 +946,35 @@ public class JavaParserFacade {
      * the type of the receiver (JLS §4.3.2).
      */
     private ResolvedType typeOfGetClass(MethodCallExpr call) {
+        Optional<ResolvedReferenceTypeDeclaration> anonymousClass =
+                call.getScope().flatMap(this::anonymousClassDeclaredBy);
         ResolvedType receiver =
                 call.getScope().isPresent() ? getType(call.getScope().get()) : getTypeOfThisIn(call);
-        ResolvedType erasure = receiver.isArray()
-                ? receiver.erasure()
-                : findReceiverTypes(receiver).iterator().next().erasure();
+        ResolvedType erasure;
+        if (anonymousClass.isPresent()) {
+            // the type of the creation of an anonymous class is that class, which is not generic
+            erasure = new ReferenceTypeImpl(anonymousClass.get());
+        } else if (receiver.isArray()) {
+            erasure = receiver.erasure();
+        } else {
+            erasure = findReceiverTypes(receiver).iterator().next().erasure();
+        }
         return new ReferenceTypeImpl(
                 typeSolver.solveType(Class.class.getCanonicalName()),
                 Collections.singletonList(ResolvedWildcard.extendsBound(erasure)));
+    }
+
+    /** The anonymous class that the expression declares, when it is an instance creation with a class body. */
+    public Optional<ResolvedReferenceTypeDeclaration> anonymousClassDeclaredBy(Expression expression) {
+        Expression inner = expression;
+        while (inner instanceof EnclosedExpr) {
+            inner = ((EnclosedExpr) inner).getInner();
+        }
+        boolean isAnonymousClass = inner instanceof ObjectCreationExpr
+                && ((ObjectCreationExpr) inner).getAnonymousClassBody().isPresent();
+        return isAnonymousClass
+                ? Optional.of(new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) inner, typeSolver))
+                : Optional.empty();
     }
 
     /**

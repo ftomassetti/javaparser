@@ -56,7 +56,6 @@ import com.github.javaparser.symbolsolver.javaparsermodel.AccessControl;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
 import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.MethodTypeArguments;
@@ -270,7 +269,8 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
             Collection<ResolvedReferenceType> receiverTypes = findReceiverTypes(wrappedNode.getScope());
             Map<String, ResolvedMethodDeclaration> candidates = new LinkedHashMap<>();
             // The members of an anonymous class come before the ones of the type it extends, which is its type
-            anonymousClassOf(wrappedNode.getScope().get())
+            JavaParserFacade.get(typeSolver)
+                    .anonymousClassDeclaredBy(wrappedNode.getScope().get())
                     .ifPresent(anonymousClass -> anonymousClass.getDeclaredMethods().stream()
                             .filter(method -> method.getName().equals(name))
                             .forEach(method -> candidates.putIfAbsent(idOf(method), method)));
@@ -294,18 +294,6 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
             enclosingType = enclosingTypeOf(enclosingType);
         }
         return staticallyImportedMethods(name, (CompilationUnit) enclosingType);
-    }
-
-    private Optional<ResolvedReferenceTypeDeclaration> anonymousClassOf(Expression scope) {
-        Expression expression = scope;
-        while (expression instanceof EnclosedExpr) {
-            expression = ((EnclosedExpr) expression).getInner();
-        }
-        boolean isAnonymousClass = expression instanceof ObjectCreationExpr
-                && ((ObjectCreationExpr) expression).getAnonymousClassBody().isPresent();
-        return isAnonymousClass
-                ? Optional.of(new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) expression, typeSolver))
-                : Optional.empty();
     }
 
     /** The methods with that name that the type declares or inherits, each one once. */
