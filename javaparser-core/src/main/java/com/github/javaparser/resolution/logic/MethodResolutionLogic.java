@@ -1086,6 +1086,89 @@ public class MethodResolutionLogic {
         return true;
     }
 
+    private static boolean haveSameErasure(List<ResolvedType> parameterTypesA, List<ResolvedType> parameterTypesB) {
+        if (parameterTypesA.size() != parameterTypesB.size()) {
+            return false;
+        }
+        for (int i = 0; i < parameterTypesA.size(); i++) {
+            if (!parameterTypesA.get(i).erasure().equals(parameterTypesB.get(i).erasure())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static <T> List<ResolvedMethodDeclaration> withSameErasure(
+            T method,
+            List<T> candidates,
+            Function<T, ResolvedMethodDeclaration> toDeclaration,
+            Function<T, List<ResolvedType>> toParameterTypes) {
+        return candidates.stream()
+                .filter(candidate -> haveSameErasure(toParameterTypes.apply(method), toParameterTypes.apply(candidate)))
+                .map(toDeclaration)
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Whether {@code other} is chosen instead of {@code current}, which comes before it in the hierarchy, when a
+     * type inherits both with the same signature (JLS §8.4.8, §15.12.2.5):
+     * <ul>
+     *   <li>a method that overrides the other one is chosen;</li>
+     *   <li>then a method of a class that is not abstract;</li>
+     *   <li>then the method with the most specific return type;</li>
+     *   <li>the JLS leaves the choice open between the methods that remain: as javac, take the last one, but not
+     *   the method of an interface instead of an abstract method of a class when a superclass implements it.</li>
+     * </ul>
+     * The methods of {@code Object} are left to the order of the candidates, because an interface has them as
+     * members without inheriting them (JLS §9.2).
+     *
+     * @param equivalentMethods all the candidates with the same signature
+     */
+    private static boolean isPreferredTo(
+            ResolvedMethodDeclaration other,
+            ResolvedMethodDeclaration current,
+            List<ResolvedMethodDeclaration> equivalentMethods) {
+        ResolvedReferenceTypeDeclaration typeOfOther = other.declaringType();
+        ResolvedReferenceTypeDeclaration typeOfCurrent = current.declaringType();
+        if (typeOfOther.isJavaLangObject() || typeOfCurrent.isJavaLangObject()) {
+            return false;
+        }
+        if (hasAncestor(typeOfOther, typeOfCurrent.getId(), new LinkedHashSet<>())) {
+            return true;
+        }
+        if (hasAncestor(typeOfCurrent, typeOfOther.getId(), new LinkedHashSet<>()) || isConcrete(current)) {
+            return false;
+        }
+        if (isConcrete(other)) {
+            return true;
+        }
+        boolean isImplementedByClass =
+                !typeOfCurrent.isInterface() && equivalentMethods.stream().anyMatch(MethodResolutionLogic::isConcrete);
+        if (typeOfOther.isInterface() && isImplementedByClass) {
+            return false;
+        }
+        ResolvedType returnTypeOfOther = other.getReturnType().erasure();
+        ResolvedType returnTypeOfCurrent = current.getReturnType().erasure();
+        return returnTypeOfOther.equals(returnTypeOfCurrent) || returnTypeOfCurrent.isAssignableBy(returnTypeOfOther);
+    }
+
+    private static boolean isConcrete(ResolvedMethodDeclaration method) {
+        return !method.isAbstract() && !method.isDefaultMethod();
+    }
+
+    /** The types already visited guard against a cyclic hierarchy, which invalid sources can declare. */
+    private static boolean hasAncestor(
+            ResolvedReferenceTypeDeclaration type, String idOfAncestor, Set<String> visitedTypeIds) {
+        if (type.isJavaLangObject() || !visitedTypeIds.add(type.getId())) {
+            return false;
+        }
+        return type.getAncestors(true).stream()
+                .anyMatch(ancestor -> ancestor.getId().equals(idOfAncestor)
+                        || ancestor.getTypeDeclaration()
+                                .filter(declaration -> hasAncestor(declaration, idOfAncestor, visitedTypeIds))
+                                .isPresent());
+    }
+
     /**
      * Selects the most applicable candidate from a list of already-filtered applicable methods.
      * This is the shared selection logic used by both {@link #findMostApplicable} and
@@ -1146,6 +1229,13 @@ public class MethodResolutionLogic {
                         .getQualifiedName()
                         .equals(toDeclaringType.apply(other).getQualifiedName())) {
                     possibleAmbiguity = true;
+                } else if (haveSameErasure(toParameterTypes.apply(winningCandidate), toParameterTypes.apply(other))
+                        && isPreferredTo(
+                                otherDecl,
+                                winningDecl,
+                                withSameErasure(
+                                        winningCandidate, applicableMethods, toDeclaration, toParameterTypes))) {
+                    winningCandidate = other;
                 } else {
                     // we expect the methods to be ordered such that inherited methods are later in the list
                 }
