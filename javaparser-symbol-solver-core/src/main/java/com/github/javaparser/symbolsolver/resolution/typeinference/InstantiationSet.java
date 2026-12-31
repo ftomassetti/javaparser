@@ -32,10 +32,6 @@ public class InstantiationSet {
 
     private List<Instantiation> instantiations;
 
-    public boolean allInferenceVariablesAreResolved(BoundSet boundSet) {
-        throw new UnsupportedOperationException();
-    }
-
     public static InstantiationSet empty() {
         return EMPTY;
     }
@@ -77,11 +73,12 @@ public class InstantiationSet {
         return "InstantiationSet{" + "instantiations=" + instantiations + '}';
     }
 
+    /** Replaces the inference variables of the type by their instantiations. */
     public ResolvedType apply(ResolvedType type) {
-        for (Instantiation instantiation : instantiations) {
-            type = type.replaceTypeVariables(
-                    instantiation.getInferenceVariable().getTypeParameterDeclaration(), instantiation.getProperType());
-        }
-        return type;
+        return TypeHelper.replaceVariables(type, variable -> instantiations.stream()
+                .filter(instantiation -> instantiation.getInferenceVariable().equals(variable))
+                .map(Instantiation::getProperType)
+                .findFirst()
+                .orElse(variable));
     }
 }

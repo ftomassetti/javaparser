@@ -73,6 +73,10 @@ public abstract class ConstraintFormula {
             return empty();
         }
 
+        public static ReductionResult of(boolean satisfied) {
+            return satisfied ? trueResult() : falseResult();
+        }
+
         public static ReductionResult falseResult() {
             return empty().withBound(Bound.falseBound());
         }

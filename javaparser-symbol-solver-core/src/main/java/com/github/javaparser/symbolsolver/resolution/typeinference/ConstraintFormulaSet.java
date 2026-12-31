@@ -49,22 +49,27 @@ public class ConstraintFormulaSet {
     }
 
     /**
-     * Takes a compatibility assertion about an expression or type, called a constraint formula, and reduces it to a
-     * set of bounds on inference variables. Often, a constraint formula reduces to other constraint formulas,
-     * which must be recursively reduced. A procedure is followed to identify these additional constraint formulas and,
-     * ultimately, to express via a bound set the conditions under which the choices for inferred types would render
-     * each constraint formula true.
+     * Reduces the constraint formulas to bounds (JLS §18.2) and incorporates the bounds (JLS §18.3).
      */
     public BoundSet reduce(TypeSolver typeSolver) {
-        List<ConstraintFormula> constraints = new LinkedList<>(constraintFormulas);
         BoundSet boundSet = BoundSet.empty();
-        while (constraints.size() > 0) {
-            ConstraintFormula constraintFormula = constraints.remove(0);
-            ConstraintFormula.ReductionResult reductionResult = constraintFormula.reduce(boundSet);
-            constraints.addAll(reductionResult.getConstraintFormulas());
-            boundSet.incorporate(reductionResult.getBoundSet(), typeSolver);
+        for (Bound bound : boundsOf(constraintFormulas)) {
+            boundSet = boundSet.withBound(bound);
         }
-        return boundSet;
+        return BoundSet.empty().incorporate(boundSet, typeSolver);
+    }
+
+    /** The bounds that the constraint formulas reduce to, not incorporated. */
+    static List<Bound> boundsOf(List<ConstraintFormula> constraintFormulas) {
+        List<ConstraintFormula> constraints = new LinkedList<>(constraintFormulas);
+        List<Bound> bounds = new LinkedList<>();
+        while (!constraints.isEmpty()) {
+            ConstraintFormula.ReductionResult reductionResult =
+                    constraints.remove(0).reduce(BoundSet.empty());
+            constraints.addAll(reductionResult.getConstraintFormulas());
+            bounds.addAll(reductionResult.getBoundSet().getBounds());
+        }
+        return bounds;
     }
 
     public boolean isEmpty() {

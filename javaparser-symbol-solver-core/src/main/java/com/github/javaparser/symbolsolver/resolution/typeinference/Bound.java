@@ -41,16 +41,6 @@ public abstract class Bound {
     }
 
     ///
-    /// Satisfiability
-    ///
-
-    /**
-     * A bound is satisfied by an inference variable substitution if, after applying the substitution,
-     * the assertion is true.
-     */
-    public abstract boolean isSatisfied(InferenceVariableSubstitution inferenceVariableSubstitution);
-
-    ///
     /// Classification of bounds
     ///
 
@@ -113,7 +103,7 @@ public abstract class Bound {
         return false;
     }
 
-    boolean isThrowsBoundOn(InferenceVariable inferenceVariable) {
+    public boolean isThrowsBoundOn(InferenceVariable inferenceVariable) {
         return false;
     }
 

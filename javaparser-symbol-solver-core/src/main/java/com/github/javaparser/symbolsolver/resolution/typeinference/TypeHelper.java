@@ -29,12 +29,14 @@ import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclar
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.utils.Pair;
 import java.util.*;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * The term "type" is used loosely in this chapter to include type-like syntax that contains inference variables.
@@ -51,123 +53,143 @@ public class TypeHelper {
      * The term proper type excludes such "types" that mention inference variables.
      */
     public static boolean isProperType(ResolvedType type) {
-        if (type instanceof InferenceVariable) {
-            return false;
-        }
-        if (type instanceof ResolvedReferenceType) {
-            ResolvedReferenceType referenceType = (ResolvedReferenceType) type;
-            return referenceType.typeParametersValues().stream().allMatch(it -> isProperType(it));
-        }
-        if (type instanceof LazyType) {
-            return type.asReferenceType().typeParametersValues().stream().allMatch(it -> isProperType(it));
-        }
-        if (type instanceof ResolvedWildcard) {
-            ResolvedWildcard wildcard = (ResolvedWildcard) type;
-            if (wildcard.isBounded()) {
-                return isProperType(wildcard.getBoundedType());
-            }
-            return true;
-        }
-        if (type.isPrimitive()) {
-            return true;
-        }
-        if (type.isTypeVariable()) {
-            // FIXME I am not sure...
-            return false;
+        return usedInferenceVariables(type).isEmpty();
+    }
+
+    /**
+     * Rebuilds a type, replacing the type variables and the inference variables it mentions by what the function
+     * gives for them. The function returns the variable itself to leave it as it is.
+     */
+    public static ResolvedType replaceVariables(ResolvedType type, UnaryOperator<ResolvedType> replacement) {
+        if (type.isInferenceVariable() || type.isTypeVariable()) {
+            return replacement.apply(type);
         }
         if (type.isArray()) {
-            return isProperType(type.asArrayType().getComponentType());
+            return new ResolvedArrayType(replaceVariables(type.asArrayType().getComponentType(), replacement));
         }
-        throw new UnsupportedOperationException(type.toString());
+        if (type.isWildcard()) {
+            ResolvedWildcard wildcard = type.asWildcard();
+            if (!wildcard.isBounded()) {
+                return wildcard;
+            }
+            ResolvedType bound = replaceVariables(wildcard.getBoundedType(), replacement);
+            return wildcard.isExtends() ? ResolvedWildcard.extendsBound(bound) : ResolvedWildcard.superBound(bound);
+        }
+        if (type instanceof ResolvedIntersectionType) {
+            return new ResolvedIntersectionType(((ResolvedIntersectionType) type)
+                    .getElements().stream()
+                            .map(element -> replaceVariables(element, replacement))
+                            .collect(Collectors.toList()));
+        }
+        if (type.isReferenceType()) {
+            return type.asReferenceType()
+                    .transformTypeParameters(typeArgument -> replaceVariables(typeArgument, replacement));
+        }
+        return type;
     }
 
     /**
-     * see https://docs.oracle.com/javase/specs/jls/se8/html/jls-5.html#jls-5.3
-     * @param expression
-     * @param t
-     * @return
+     * Among the supertypes of the type, itself included, the parameterization of the generic class or interface
+     * with the given qualified name (JLS §4.10.2). A wildcard stands for the type variable that capture conversion
+     * would give, whose supertypes are those of its upper bound.
      */
-    public static boolean isCompatibleInAStrictInvocationContext(Expression expression, ResolvedType t) {
-        throw new UnsupportedOperationException();
+    public static Optional<ResolvedReferenceType> findSupertype(ResolvedType type, String qualifiedName) {
+        if (type.isTypeVariable()) {
+            return findSupertypeAmong(
+                    type.asTypeParameter().getBounds().stream()
+                            .filter(ResolvedTypeParameterDeclaration.Bound::isExtends)
+                            .map(ResolvedTypeParameterDeclaration.Bound::getType),
+                    qualifiedName);
+        }
+        if (type.isWildcard()) {
+            return type.asWildcard().isExtends()
+                    ? findSupertype(type.asWildcard().getBoundedType(), qualifiedName)
+                    : Optional.empty();
+        }
+        if (type instanceof ResolvedIntersectionType) {
+            return findSupertypeAmong(((ResolvedIntersectionType) type).getElements().stream(), qualifiedName);
+        }
+        if (!type.isReferenceType()) {
+            return Optional.empty();
+        }
+        ResolvedReferenceType referenceType = type.asReferenceType();
+        if (referenceType.getQualifiedName().equals(qualifiedName)) {
+            return Optional.of(referenceType);
+        }
+        // the supertypes of a raw type are raw types
+        return referenceType.getAllAncestors().stream()
+                .filter(ancestor -> ancestor.getQualifiedName().equals(qualifiedName))
+                .map(ancestor ->
+                        referenceType.isRawType() ? ancestor.toRawType().asReferenceType() : ancestor)
+                .findFirst();
+    }
+
+    private static Optional<ResolvedReferenceType> findSupertypeAmong(
+            Stream<ResolvedType> types, String qualifiedName) {
+        return types.map(type -> findSupertype(type, qualifiedName))
+                .filter(Optional::isPresent)
+                .map(Optional::get)
+                .findFirst();
     }
 
     /**
-     * see https://docs.oracle.com/javase/specs/jls/se8/html/jls-5.html#jls-5.3
-     * @param expression
-     * @param t
-     * @return
+     * Whether the proper type S is a subtype of the proper type T (JLS §4.10). Type variables are dealt with here:
+     * a type variable is a subtype of itself and of the supertypes of its bounds, and only a type variable or the
+     * null type can be a subtype of a type variable. The other types are left to
+     * {@link ResolvedType#isAssignableBy(ResolvedType)}.
      */
-    public static boolean isCompatibleInALooseInvocationContext(
-            TypeSolver typeSolver, Expression expression, ResolvedType t) {
-        // throw new UnsupportedOperationException("Unable to determine if " + expression + " is compatible in a loose
-        // invocation context with type " + t);
-        return isCompatibleInALooseInvocationContext(
-                JavaParserFacade.get(typeSolver).getType(expression), t);
-    }
-
-    /**
-     * see https://docs.oracle.com/javase/specs/jls/se8/html/jls-5.html#jls-5.3
-     * @param s
-     * @param t
-     * @return
-     */
-    public static boolean isCompatibleInALooseInvocationContext(ResolvedType s, ResolvedType t) {
-        // Loose invocation contexts allow a more permissive set of conversions, because they are only used for a
-        // particular invocation if no applicable declaration can be found using strict invocation contexts. Loose
-        // invocation contexts allow the use of one of the following:
-        //
-        // - an identity conversion (§5.1.1)
-
-        if (s.equals(t)) {
+    public static boolean isSubtype(ResolvedType s, ResolvedType t) {
+        if (s.isNull() || s.equals(t)) {
             return true;
         }
-
-        // - a widening primitive conversion (§5.1.2)
-
-        if (s.isPrimitive() && t.isPrimitive() && areCompatibleThroughWideningPrimitiveConversion(s, t)) {
-            return true;
+        if (s.isTypeVariable()) {
+            List<ResolvedTypeParameterDeclaration.Bound> bounds =
+                    s.asTypeParameter().getBounds();
+            return bounds.isEmpty()
+                    ? t.isReferenceType() && t.asReferenceType().isJavaLangObject()
+                    : bounds.stream().anyMatch(bound -> bound.isExtends() && isSubtype(bound.getType(), t));
         }
-
-        // - a widening reference conversion (§5.1.5)
-
-        if (s.isReferenceType() && t.isReferenceType() && areCompatibleThroughWideningReferenceConversion(s, t)) {
-            return true;
+        if (t.isTypeVariable()) {
+            return s instanceof ResolvedIntersectionType
+                    && ((ResolvedIntersectionType) s).getElements().contains(t);
         }
-
-        // - a boxing conversion (§5.1.7) optionally followed by widening reference conversion
-
-        if (s.isPrimitive()
-                && t.isReferenceType()
-                && areCompatibleThroughWideningReferenceConversion(toBoxedType(s.asPrimitive()), t)) {
-            return true;
-        }
-
-        // - an unboxing conversion (§5.1.8) optionally followed by a widening primitive conversion
-
-        if (s.isReferenceType()
-                && s.asReferenceType().isUnboxable()
-                && t.isPrimitive()
-                && areCompatibleThroughWideningPrimitiveConversion(
-                        s.asReferenceType().toUnboxedType().get(), t)) {
-            return true;
-        }
-
-        // If, after the conversions listed for an invocation context have been applied, the resulting type is a raw
-        // type (§4.8), an unchecked conversion (§5.1.9) may then be applied.
-        //
-        // A value of the null type (the null reference is the only such value) may be assigned to any reference type
-        if (s.isNull() && t.isReferenceType()) {
-            return true;
-        }
-
-        // throw new UnsupportedOperationException("isCompatibleInALooseInvocationContext unable to decide on s=" + s +
-        // ", t=" + t);
-        // TODO FIXME
         return t.isAssignableBy(s);
     }
 
-    public static ResolvedType toBoxedType(ResolvedPrimitiveType primitiveType) {
-        throw new UnsupportedOperationException();
+    /**
+     * Whether a value of the proper type S can be passed where the proper type T is expected, in a loose invocation
+     * context (JLS §5.3): by an identity conversion, a widening primitive conversion, a widening reference
+     * conversion, a boxing conversion followed by a widening reference conversion, or an unboxing conversion
+     * followed by a widening primitive conversion.
+     */
+    public static boolean isCompatibleInALooseInvocationContext(TypeSolver typeSolver, ResolvedType s, ResolvedType t) {
+        if (s.isNull()) {
+            return !t.isPrimitive();
+        }
+        if (s.isPrimitive()) {
+            return t.isPrimitive() ? t.isAssignableBy(s) : isSubtype(toBoxedType(s.asPrimitive(), typeSolver), t);
+        }
+        if (t.isPrimitive()) {
+            return s.isReferenceType()
+                    && s.asReferenceType()
+                            .toUnboxedType()
+                            .map(t::isAssignableBy)
+                            .orElse(false);
+        }
+        return isSubtype(s, t);
+    }
+
+    public static boolean isCompatibleInALooseInvocationContext(
+            TypeSolver typeSolver, Expression expression, ResolvedType t) {
+        return isCompatibleInALooseInvocationContext(
+                typeSolver, JavaParserFacade.get(typeSolver).getType(expression), t);
+    }
+
+    /** The upper bound of the type variable that capture conversion gives for the wildcard (JLS §5.1.10). */
+    public static ResolvedType upperBoundOfWildcard(ResolvedWildcard wildcard, TypeSolver typeSolver) {
+        return wildcard.isExtends()
+                ? wildcard.getBoundedType()
+                : new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject());
     }
 
     // get the resolved boxed type of the specified primitive type
@@ -177,35 +199,15 @@ public class TypeHelper {
         return new ReferenceTypeImpl(typeDeclaration.getCorrespondingDeclaration());
     }
 
-    public static boolean areCompatibleThroughWideningReferenceConversion(ResolvedType s, ResolvedType t) {
-        Optional<ResolvedPrimitiveType> correspondingPrimitiveTypeForS = Arrays.stream(ResolvedPrimitiveType.values())
-                .filter(pt -> pt.getBoxTypeQName().equals(s.asReferenceType().getQualifiedName()))
-                .findFirst();
-        if (!correspondingPrimitiveTypeForS.isPresent()) {
-            return false;
-        }
-        throw new UnsupportedOperationException("areCompatibleThroughWideningReferenceConversion s=" + s + ", t=" + t);
-    }
-
-    public static boolean areCompatibleThroughWideningPrimitiveConversion(ResolvedType s, ResolvedType t) {
-        if (s.isPrimitive() && t.isPrimitive()) {
-            return s.isAssignableBy(t);
-        }
-        return false;
-    }
-
     public static Set<InferenceVariable> usedInferenceVariables(ResolvedType type) {
-        if (type.isInferenceVariable()) {
-            return new HashSet<>(Arrays.asList((InferenceVariable) type));
-        }
-        if (type.isReferenceType()) {
-            Set<InferenceVariable> res = new HashSet<>();
-            for (ResolvedType tp : type.asReferenceType().typeParametersValues()) {
-                res.addAll(usedInferenceVariables(tp));
+        Set<InferenceVariable> variables = new LinkedHashSet<>();
+        replaceVariables(type, variable -> {
+            if (variable.isInferenceVariable()) {
+                variables.add((InferenceVariable) variable);
             }
-            return res;
-        }
-        throw new UnsupportedOperationException(type.toString());
+            return variable;
+        });
+        return variables;
     }
 
     /**
@@ -306,7 +308,7 @@ public class TypeHelper {
 
                 else if (Ai.isWildcard() && Ai.asWildcard().isUpperBounded()) {
                     ResolvedType Ui = Ai.asWildcard().getBoundedType();
-                    Ti = glb(new HashSet<>(Arrays.asList(Ui, Bi)));
+                    Ti = glb(new LinkedHashSet<>(Arrays.asList(Ui, Bi)));
                 }
 
                 //   - If Ai is a lower-bounded wildcard ? super Li, then Ti = Li.
@@ -333,15 +335,23 @@ public class TypeHelper {
     }
 
     /**
-     * See JLS 5.1.10. Capture Conversion.
+     * See JLS 5.1.10. Capture Conversion. A type that is a supertype of another one adds nothing to the
+     * intersection and is left out.
      */
     public static ResolvedType glb(Set<ResolvedType> types) {
         if (types.isEmpty()) {
             throw new IllegalArgumentException();
         }
-        if (types.size() == 1) {
+        List<ResolvedType> minimalTypes = types.stream()
+                .filter(type -> types.stream().noneMatch(other -> isProperSubtype(other, type)))
+                .collect(Collectors.toList());
+        if (minimalTypes.isEmpty()) {
             return types.iterator().next();
         }
-        return new ResolvedIntersectionType(types);
+        return minimalTypes.size() == 1 ? minimalTypes.get(0) : new ResolvedIntersectionType(minimalTypes);
+    }
+
+    private static boolean isProperSubtype(ResolvedType s, ResolvedType t) {
+        return !s.equals(t) && isProperType(s) && isProperType(t) && isSubtype(s, t) && !isSubtype(t, s);
     }
 }

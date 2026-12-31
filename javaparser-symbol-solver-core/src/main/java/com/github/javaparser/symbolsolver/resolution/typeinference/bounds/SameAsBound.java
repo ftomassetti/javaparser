@@ -100,9 +100,4 @@ public class SameAsBound extends Bound {
         }
         return Optional.empty();
     }
-
-    @Override
-    public boolean isSatisfied(InferenceVariableSubstitution inferenceVariableSubstitution) {
-        throw new UnsupportedOperationException();
-    }
 }
