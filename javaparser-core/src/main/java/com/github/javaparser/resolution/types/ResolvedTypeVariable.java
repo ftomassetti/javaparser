@@ -108,6 +108,12 @@ public class ResolvedTypeVariable implements ResolvedType {
 
     @Override
     public boolean isAssignableBy(ResolvedType other) {
+        if (other instanceof ResolvedCapturedType) {
+            // a type variable is a subtype of its upper bounds
+            return other.asTypeParameter().getBounds().stream()
+                    .filter(ResolvedTypeParameterDeclaration.Bound::isExtends)
+                    .anyMatch(bound -> isAssignableBy(bound.getType()));
+        }
         if (other.isTypeVariable()) {
             // if we want to compare something like @{code C extends Comparable<C>} with @{code K extends Comparable<K>}
             // we have to compare the type of the bound. For the moment we are focusing solely on the first type.
