@@ -46,12 +46,11 @@ public class ConditionalExprResolver {
      * @param typeSolver used to compute the type of reference conditional expressions, may be null
      */
     public static ConditionalExprHandler getConditionExprHandler(
-            ResolvedType thenExpr, ResolvedType elseExpr, TypeSolver typeSolver) {
+            ResolvedType thenOperand, ResolvedType elseOperand, TypeSolver typeSolver) {
+        ResolvedType thenExpr = boundOfLambdaParameter(thenOperand);
+        ResolvedType elseExpr = boundOfLambdaParameter(elseOperand);
         // boolean conditional expressions
-        if (!thenExpr.isNull()
-                && !elseExpr.isNull()
-                && thenExpr.isAssignableBy(TYPE_BOOLEAN)
-                && elseExpr.isAssignableBy(TYPE_BOOLEAN)) {
+        if (isBoolean(thenExpr) && isBoolean(elseExpr)) {
             return new BooleanConditionalExprHandler(thenExpr, elseExpr);
             // numeric conditional expressions
         }
@@ -60,5 +59,16 @@ public class ConditionalExprResolver {
         }
         // reference conditional expressions
         return new ReferenceConditionalExprHandler(thenExpr, elseExpr, typeSolver);
+    }
+
+    /** Whether the type is boolean or Boolean: that a boolean can be assigned to it is not enough (JLS 15.25). */
+    private static boolean isBoolean(ResolvedType type) {
+        return type.equals(TYPE_BOOLEAN)
+                || (type.isReferenceType() && type.asReferenceType().isUnboxableTo(TYPE_BOOLEAN));
+    }
+
+    /** The type of an implicitly typed lambda parameter is represented by a constraint around its bound. */
+    private static ResolvedType boundOfLambdaParameter(ResolvedType operand) {
+        return operand.isConstraint() ? operand.asConstraintType().getBound() : operand;
     }
 }

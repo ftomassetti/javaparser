@@ -323,6 +323,23 @@ class ConditionalExprTest extends AbstractResolutionTest {
                         + " Supplier<Object> s = () -> b ? list.get(0) : t; } }"));
     }
 
+    @Test
+    void operandsThatABooleanCanBeAssignedToAreNotBooleans() {
+        assertEquals(
+                "java.lang.Object",
+                typeOfConditional(
+                        "class A<V> { void m(V value, Object other) { Object o = value == null ? other : value; } }"));
+    }
+
+    @Test
+    void anOperandCanBeAnImplicitlyTypedLambdaParameter() {
+        assertEquals(
+                "java.lang.Object",
+                typeOfConditional("import java.util.function.*; class A { static final Object NULL = new Object();"
+                        + " static void accept(Consumer<Object> c) { } static void add(Object o) { }"
+                        + " void m() { accept(o -> add(o == null ? NULL : o)); } }"));
+    }
+
     private static String typeOfConditional(String code) {
         return StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
