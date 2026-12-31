@@ -52,9 +52,10 @@ public class TypeContainedByType extends ConstraintFormula {
             //   - If S is a type, the constraint reduces to ‹S = T›.
             //
             //   - If S is a wildcard, the constraint reduces to false.
-            return S.isWildcard()
-                    ? ReductionResult.falseResult()
-                    : ReductionResult.oneConstraint(new TypeSameAsType(typeSolver, S, T));
+            if (S.isWildcard()) {
+                return ReductionResult.falseResult();
+            }
+            return ReductionResult.oneConstraint(new TypeSameAsType(typeSolver, S, T));
         }
 
         // - If T is a wildcard of the form ?, the constraint reduces to true.

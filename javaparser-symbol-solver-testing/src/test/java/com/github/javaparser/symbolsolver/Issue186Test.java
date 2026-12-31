@@ -61,13 +61,13 @@ class Issue186Test extends AbstractResolutionTest {
         TypeSolver typeSolver = new ReflectionTypeSolver();
         JavaParserFacade javaParserFacade = JavaParserFacade.get(typeSolver);
         assertEquals(
-                "java.util.function.Predicate<? super java.lang.String>",
+                "java.util.function.Predicate<java.lang.String>",
                 javaParserFacade.getType(lambdas.get(0)).describe());
         assertEquals(
-                "java.util.function.Function<? super java.lang.String, ? extends java.lang.Integer>",
+                "java.util.function.Function<java.lang.String, java.lang.Integer>",
                 javaParserFacade.getType(lambdas.get(1)).describe());
         assertEquals(
-                "java.util.function.Predicate<? super java.lang.Integer>",
+                "java.util.function.Predicate<java.lang.Integer>",
                 javaParserFacade.getType(lambdas.get(2)).describe());
     }
 }

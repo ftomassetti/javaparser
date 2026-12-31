@@ -30,12 +30,12 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.EnumConstantDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.stmt.SwitchEntry;
@@ -44,10 +44,8 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
-import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.logic.InferenceContext;
 import com.github.javaparser.resolution.logic.MethodResolutionLogic;
-import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.model.typesystem.LazyType;
@@ -55,28 +53,25 @@ import com.github.javaparser.resolution.model.typesystem.NullType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
-import com.github.javaparser.resolution.types.ResolvedCapturedType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
-import com.github.javaparser.resolution.types.ResolvedVoidType;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ReferenceConditionalExprHandler;
+import com.github.javaparser.symbolsolver.resolution.typeinference.FunctionType;
+import com.github.javaparser.symbolsolver.resolution.typeinference.InvocationType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeInference;
 import com.github.javaparser.utils.Log;
-import com.github.javaparser.utils.Pair;
 import com.google.common.collect.ImmutableList;
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 public class TypeExtractor extends DefaultVisitorAdapter {
@@ -432,53 +427,75 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(MethodCallExpr node, Boolean solveLambdas) {
-        Log.trace("getType on method call %s", () -> node);
-        // first solve the method
-        MethodUsage ref = facade.solveMethodAsUsage(node);
-        Log.trace("getType on method call %s resolved to %s", () -> node, () -> ref);
-        Log.trace("getType on method call %s return type is %s", () -> node, ref::returnType);
-        // the type is the return type of the method
-        return inferredReturnType(node, ref.getDeclaration()).orElseGet(ref::returnType);
+        // the type of the invocation is its return type after capture conversion (JLS §15.12.3)
+        Optional<InvocationType> invocationType = invocationType(node, solveLambdas);
+        if (invocationType.isPresent()) {
+            return invocationType.get().getReturnType().capture();
+        }
+        return facade.solveMethodAsUsage(node).returnType().capture();
     }
 
+    /** Marks a method call while the inference that starts from it is running. */
+    private static final DataKey<Boolean> INFERENCE_IN_PROGRESS = new DataKey<Boolean>() {};
+
     /**
-     * The return type of the invocation of a generic method, with the type arguments inferred as the JLS
-     * specifies (§18.5.2). An argument that is a lambda or a method reference takes part with the type that the
-     * inference made when the method is chosen has given it, if it has one already.
+     * The invocation type of a method call (JLS §15.12.2.6), from the type inference of the JLS.
      *
-     * @return empty when the method is not generic, and in the cases that this inference does not cover yet,
-     *     where the type comes from the inference made when the method is chosen: a lambda or a method reference
-     *     without a type, an invocation that is itself an argument and whose type depends on the method it is an
-     *     argument of, and bounds that the engine cannot resolve
+     * <ul>
+     * <li>With lambdas solved, the inference starts from the outermost call that this one depends on, and the
+     * result is stored in every call that took part.</li>
+     * <li>Without, the call is taken alone and its lambda arguments are ignored: this is the type used to choose
+     * the method of an enclosing call.</li>
+     * </ul>
+     *
+     * @return empty when the bounds cannot be resolved
      */
-    private Optional<ResolvedType> inferredReturnType(MethodCallExpr call, ResolvedMethodDeclaration method) {
-        if (!method.isGeneric() || call.getTypeArguments().isPresent()) {
-            return Optional.empty();
+    Optional<InvocationType> invocationType(MethodCallExpr call, boolean solveLambdas) {
+        if (call.containsData(InvocationType.OF_CALL)) {
+            return call.getData(InvocationType.OF_CALL);
         }
-        List<ResolvedType> argumentTypes = new ArrayList<>();
-        for (Expression argument : call.getArguments()) {
-            ResolvedType argumentType = facade.getType(argument, false);
-            if (argumentType instanceof LambdaArgumentTypePlaceholder) {
-                return Optional.empty();
+        MethodCallExpr root = solveLambdas ? outermostInvocation(call) : call;
+        TypeInference typeInference = new TypeInference(typeSolver);
+        if (!solveLambdas || root.containsData(INFERENCE_IN_PROGRESS) || root.containsData(InvocationType.OF_CALL)) {
+            return invocationTypeAlone(call);
+        }
+        root.setData(INFERENCE_IN_PROGRESS, true);
+        try {
+            Optional<Map<MethodCallExpr, InvocationType>> types = typeInference.invocationTypes(
+                    root,
+                    () -> targetType.inAssignmentContext(root),
+                    true,
+                    targetType.isArgumentOrResultOfLambda(root));
+            root.setData(InvocationType.OF_CALL, Optional.empty());
+            types.ifPresent(inferred -> inferred.forEach(
+                    (invocation, type) -> invocation.setData(InvocationType.OF_CALL, Optional.of(type))));
+        } catch (UnsolvedSymbolException e) {
+            // A symbol of an enclosing invocation is not found, as the class of UNSAFE in
+            // UNSAFE.objectFieldOffset(ak.getDeclaredField("value")): this call is typed alone
+            if (root == call) {
+                throw e;
             }
-            // javac checks the upper bound of the type of an argument instead of the type itself (JDK-6391995)
-            argumentTypes.add(
-                    argumentType instanceof ResolvedCapturedType
-                            ? ((ResolvedCapturedType) argumentType)
-                                    .getUpperBound()
-                                    .capture()
-                            : argumentType);
+            root.setData(InvocationType.OF_CALL, Optional.empty());
+            return invocationTypeAlone(call);
+        } finally {
+            root.removeData(INFERENCE_IN_PROGRESS);
         }
-        UnaryOperator<ResolvedType> asMemberOfReceiver = method.isStatic()
-                ? UnaryOperator.identity()
-                : type -> targetType.asMemberOfReceiver(type, method, call);
+        return call.findData(InvocationType.OF_CALL).orElse(Optional.empty());
+    }
+
+    /** The invocation type of a call without its context and without its lambda arguments. */
+    private Optional<InvocationType> invocationTypeAlone(MethodCallExpr call) {
         return new TypeInference(typeSolver)
-                .returnTypeOfInvocation(
-                        method,
-                        asMemberOfReceiver,
-                        argumentTypes,
-                        targetType.inAssignmentContext(call),
-                        targetType.isArgumentOrResultOfLambda(call));
+                .invocationTypes(call, Optional::empty, false, true)
+                .map(types -> types.get(call));
+    }
+
+    /** The call whose inference decides the type of this one: itself, when it is not nested in another call. */
+    private MethodCallExpr outermostInvocation(MethodCallExpr call) {
+        return targetType
+                .enclosingInvocation(call)
+                .map(this::outermostInvocation)
+                .orElse(call);
     }
 
     @Override
@@ -686,8 +703,16 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             throw new UnsolvedSymbolException(className);
         }
 
-        ResolvedTypeDeclaration typeOfNode =
-                facade.getTypeDeclaration(facade.findContainingTypeDeclOrObjectCreationExpr(node));
+        Node containingType = facade.findContainingTypeDeclOrObjectCreationExpr(node);
+        ResolvedTypeDeclaration typeOfNode = facade.getTypeDeclaration(containingType);
+        // The body of an enum constant is an anonymous class that extends the enum (JLS §8.9.1)
+        boolean isInBodyOfEnumConstant = node.findAncestor(EnumConstantDeclaration.class)
+                .filter(constant ->
+                        constant.getParentNode().filter(containingType::equals).isPresent())
+                .isPresent();
+        if (isInBodyOfEnumConstant) {
+            return new ReferenceTypeImpl(typeOfNode.asEnum());
+        }
         if (typeOfNode instanceof ResolvedClassDeclaration) {
             // TODO: Maybe include a presence check? e.g. in the case of `java.lang.Object` there will be no superclass.
             return ((ResolvedClassDeclaration) typeOfNode)
@@ -727,188 +752,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(LambdaExpr node, Boolean solveLambdas) {
-        Node parentNode = demandParentNode(node, IS_NOT_ENCLOSED_EXPR);
-        if (parentNode instanceof MethodCallExpr) {
-            MethodCallExpr callExpr = (MethodCallExpr) parentNode;
-            int pos = getParamPos(node);
-            SymbolReference<ResolvedMethodDeclaration> refMethod = facade.solve(callExpr);
-            if (!refMethod.isSolved()) {
-                throw new UnsolvedSymbolException(
-                        parentNode.toString(), callExpr.getName().getId());
-            }
-            Log.trace(
-                    "getType on lambda expr %s",
-                    () -> refMethod.getCorrespondingDeclaration().getName());
-
-            // The type parameter referred here should be the java.util.stream.Stream.T
-            ResolvedType result = MethodResolutionLogic.getMethodsExplicitAndVariadicParameterType(
-                    refMethod.getCorrespondingDeclaration(), pos);
-
-            // It's possible that the lambda may be used as a vararg, in which case the resolved type will be an
-            // array type. In this case, the component type should be used instead when finding the functional
-            // method below.
-            if (result.isArray()) {
-                result = result.asArrayType().getComponentType();
-            }
-
-            if (solveLambdas) {
-                if (callExpr.hasScope()) {
-                    Expression scope = callExpr.getScope().get();
-
-                    // If it is a static call we should not try to get the type of the scope
-                    boolean staticCall = false;
-                    if (scope instanceof NameExpr) {
-                        NameExpr nameExpr = (NameExpr) scope;
-                        try {
-                            SymbolReference<ResolvedTypeDeclaration> type = JavaParserFactory.getContext(
-                                            nameExpr, typeSolver)
-                                    .solveType(nameExpr.getName().getId());
-                            if (type.isSolved()) {
-                                staticCall = true;
-                            }
-                        } catch (Exception e) {
-
-                        }
-                    }
-
-                    if (!staticCall) {
-                        ResolvedType scopeType = facade.getType(scope);
-                        if (scopeType.isReferenceType()) {
-                            result = scopeType.asReferenceType().useThisTypeParametersOnTheGivenType(result);
-                        }
-                    }
-                }
-
-                result = resolveLambda(node, result);
-            }
-            return result;
-        }
-        if (parentNode instanceof VariableDeclarator) {
-            VariableDeclarator decExpr = (VariableDeclarator) parentNode;
-            ResolvedType result = decExpr.getType().resolve();
-
-            if (solveLambdas) {
-                result = resolveLambda(node, result);
-            }
-            return result;
-        }
-        if (parentNode instanceof AssignExpr) {
-            AssignExpr assExpr = (AssignExpr) parentNode;
-            ResolvedType result = facade.getType(assExpr.getTarget());
-
-            if (solveLambdas) {
-                result = resolveLambda(node, result);
-            }
-            return result;
-        }
-        if (parentNode instanceof ObjectCreationExpr) {
-            ObjectCreationExpr expr = (ObjectCreationExpr) parentNode;
-            // Determine the position of this lambda in the constructor's argument list.
-            // We need the *constructor parameter type* at that position (e.g. Runnable for
-            // Thread(Runnable target)), NOT the type of the object being constructed (e.g.
-            // Thread). The previous implementation incorrectly called expr.getType().resolve(),
-            // which returned the constructed type itself. When that type is not a functional
-            // interface, resolveLambda() fails to find a functional method and returns a wrong
-            // result. See: https://github.com/javaparser/javaparser/issues/3626
-            int pos = expr.getArgumentPosition(node, EXCLUDE_ENCLOSED_EXPR);
-            SymbolReference<ResolvedConstructorDeclaration> refConstructor = facade.solve(expr);
-            if (!refConstructor.isSolved()) {
-                throw new UnsolvedSymbolException(
-                        parentNode.toString(), expr.getType().getName().getId());
-            }
-            // ResolvedConstructorDeclaration extends ResolvedMethodLikeDeclaration, so
-            // getMethodsExplicitAndVariadicParameterType works uniformly for both methods
-            // and constructors.
-            ResolvedType result = MethodResolutionLogic.getMethodsExplicitAndVariadicParameterType(
-                    refConstructor.getCorrespondingDeclaration(), pos);
-            // A lambda may be passed as a vararg argument; in that case the resolved type is
-            // an array — unwrap it to obtain the component (functional interface) type.
-            if (result.isArray()) {
-                result = result.asArrayType().getComponentType();
-            }
-            if (solveLambdas) {
-                result = resolveLambda(node, result);
-            }
-            return result;
-        }
-        throw new UnsupportedOperationException(
-                "The type of a lambda expr depends on the position and its return value");
-    }
-
-    private ResolvedType resolveLambda(LambdaExpr node, ResolvedType result) {
-        // We need to replace the type variables
-        Context ctx = JavaParserFactory.getContext(node, typeSolver);
-        result = result.solveGenericTypes(ctx);
-
-        // It's possible that the lambda may be used as a vararg, in which case the resolved type will be an
-        // array type. In this case, the component type should be used instead when finding the functional
-        // method below.
-        if (result.isArray()) {
-            result = result.asArrayType().getComponentType();
-        }
-
-        // We should find out which is the functional method (e.g., apply) and replace the params of the
-        // solveLambdas with it, to derive so the values. We should also consider the value returned by the
-        // lambdas
-        Optional<MethodUsage> functionalMethod = FunctionalInterfaceLogic.getFunctionalMethod(result);
-        if (functionalMethod.isPresent()) {
-            LambdaExpr lambdaExpr = node;
-
-            InferenceContext lambdaCtx = new InferenceContext(typeSolver);
-            InferenceContext funcInterfaceCtx = new InferenceContext(typeSolver);
-
-            // At this point parameterType
-            // if Function<T=? super Stream.T, ? extends map.R>
-            // we should replace Stream.T
-            ResolvedType functionalInterfaceType = ReferenceTypeImpl.undeterminedParameters(
-                    functionalMethod.get().getDeclaration().declaringType());
-
-            lambdaCtx.addPair(result, functionalInterfaceType);
-
-            ResolvedType actualType;
-
-            if (lambdaExpr.getBody() instanceof ExpressionStmt) {
-                actualType = facade.getType(((ExpressionStmt) lambdaExpr.getBody()).getExpression());
-            } else if (lambdaExpr.getBody() instanceof BlockStmt) {
-                BlockStmt blockStmt = (BlockStmt) lambdaExpr.getBody();
-
-                // Get all the return statements in the lambda block
-                List<ReturnStmt> returnStmts = blockStmt.findAll(ReturnStmt.class);
-
-                if (returnStmts.size() > 0) {
-                    Set<ResolvedType> resolvedTypes = returnStmts.stream()
-                            .map(returnStmt -> returnStmt
-                                    .getExpression()
-                                    .map(e -> facade.getType(e))
-                                    .orElse(ResolvedVoidType.INSTANCE))
-                            .collect(Collectors.toCollection(LinkedHashSet::new));
-                    actualType = LeastUpperBoundLogic.of(typeSolver).lub(resolvedTypes);
-
-                } else {
-                    actualType = ResolvedVoidType.INSTANCE;
-                }
-
-            } else {
-                throw new UnsupportedOperationException(
-                        "Cannot resolve the type of lambda expression body " + lambdaExpr.getBody());
-            }
-
-            ResolvedType formalType = functionalMethod.get().returnType();
-
-            // Infer the functional interfaces' return vs actual type
-            funcInterfaceCtx.addPair(formalType, actualType);
-            // Substitute to obtain a new type
-            ResolvedType functionalTypeWithReturn =
-                    funcInterfaceCtx.resolve(funcInterfaceCtx.addSingle(functionalInterfaceType));
-
-            // if the functional method returns void anyway
-            // we don't need to bother inferring types
-            if (!(formalType instanceof ResolvedVoidType)) {
-                lambdaCtx.addPair(result, functionalTypeWithReturn);
-                result = lambdaCtx.resolve(lambdaCtx.addSingle(result));
-            }
-        }
-        return result;
+        return typeOfFunctionalExpression(node, solveLambdas);
     }
 
     /**
@@ -952,113 +796,89 @@ public class TypeExtractor extends DefaultVisitorAdapter {
      */
     @Override
     public ResolvedType visit(MethodReferenceExpr node, Boolean solveLambdas) {
-        // Constructor references (::new) previously returned the constructed type here, which is
-        // wrong — a reference expression's type is the functional interface it satisfies in
-        // context (JLS §15.13), not the type being constructed.  They now fall through to the
-        // same parent-context logic used for ordinary method references.
-        Node parentNode = demandParentNode(node);
+        return typeOfFunctionalExpression(node, solveLambdas);
+    }
+
+    /**
+     * The type of a lambda or of a method reference: the ground type of its target type (JLS §15.27.3, §15.13.2).
+     * Without solving lambdas, it is the target type as declared.
+     */
+    private ResolvedType typeOfFunctionalExpression(Expression node, boolean solveLambdas) {
+        ResolvedType target = targetTypeOfFunctionalExpression(node, solveLambdas);
+        return solveLambdas ? new TypeInference(typeSolver).groundType(target) : target;
+    }
+
+    private ResolvedType targetTypeOfFunctionalExpression(Expression node, boolean solveLambdas) {
+        Node parentNode = demandParentNode(node, IS_NOT_ENCLOSED_EXPR);
         if (parentNode instanceof MethodCallExpr) {
-            MethodCallExpr callExpr = (MethodCallExpr) parentNode;
-            int pos = getParamPos(node);
-            SymbolReference<ResolvedMethodDeclaration> refMethod = facade.solve(callExpr, false);
-            if (!refMethod.isSolved()) {
+            MethodCallExpr call = (MethodCallExpr) parentNode;
+            int position = getParamPos(node);
+            Optional<InvocationType> invocationType = solveLambdas ? invocationType(call, true) : Optional.empty();
+            if (invocationType.isPresent()) {
+                return invocationType.get().getTargetTypesOfArguments().get(position);
+            }
+            SymbolReference<ResolvedMethodDeclaration> method = facade.solve(call, false);
+            if (!method.isSolved()) {
                 throw new UnsolvedSymbolException(
-                        parentNode.toString(), callExpr.getName().getId());
+                        parentNode.toString(), call.getName().getId());
             }
-            Log.trace(
-                    "getType on method reference expr %s",
-                    () -> refMethod.getCorrespondingDeclaration().getName());
-            if (solveLambdas) {
-                MethodUsage usage = facade.solveMethodAsUsage(callExpr);
-                ResolvedType result = MethodResolutionLogic.getMethodUsageExplicitAndVariadicParameterType(usage, pos);
-                // We need to replace the type variables
-                Context ctx = JavaParserFactory.getContext(node, typeSolver);
-                result = result.solveGenericTypes(ctx);
-
-                // If the MethodReferenceExpr is used as a vararg, then the result will be a ResolvedArrayType, which
-                // cannot be a valid type for a method reference, so it is safe to unwrap it and use the component
-                // type instead.
-                if (result.isArray()) {
-                    result = result.asArrayType().getComponentType();
-                }
-
-                // We should find out which is the functional method (e.g., apply) and replace the params of the
-                // solveLambdas with it, to derive so the values. We should also consider the value returned by the
-                // lambdas
-                Optional<MethodUsage> functionalMethodOpt = FunctionalInterfaceLogic.getFunctionalMethod(result);
-                if (functionalMethodOpt.isPresent()) {
-                    MethodUsage functionalMethod = functionalMethodOpt.get();
-
-                    for (Pair<ResolvedTypeParameterDeclaration, ResolvedType> typeParamDecl :
-                            result.asReferenceType().getTypeParametersMap()) {
-                        functionalMethod = functionalMethod.replaceTypeParameter(typeParamDecl.a, typeParamDecl.b);
-                    }
-
-                    // replace wildcards
-                    for (int i = 0; i < functionalMethod.getNoParams(); i++) {
-                        ResolvedType type = functionalMethod.getParamType(i);
-                        if (type.isWildcard()) {
-                            ResolvedType boundedType = type.asWildcard().getBoundedType();
-                            functionalMethod = functionalMethod.replaceParamType(i, boundedType);
-                        }
-                    }
-
-                    // Constructor references (::new) cannot be resolved via toMethodUsage() because
-                    // constructors are not returned by getAllMethods(). Skipping is safe: a constructor
-                    // always returns the constructed type, which equals the functional interface's
-                    // return type — the inference pair (formal, actual) would carry no new information.
-                    if (!node.isConstructorReference()) {
-                        ResolvedType actualType = facade.toMethodUsage(node, functionalMethod.getParamTypes())
-                                .returnType();
-                        ResolvedType formalType = functionalMethod.returnType();
-
-                        InferenceContext inferenceContext = new InferenceContext(typeSolver);
-                        inferenceContext.addPair(formalType, actualType);
-                        result = inferenceContext.resolve(inferenceContext.addSingle(result));
-                    }
-                }
-
-                return result;
-            }
-            // Since variable parameters are represented by an array, in case we deal with
-            // the variadic parameter we have to take into account the base type of the
-            // array.
-            ResolvedMethodDeclaration rmd = refMethod.getCorrespondingDeclaration();
-            if (rmd.hasVariadicParameter() && pos >= rmd.getNumberOfParams() - 1) {
-                return rmd.getLastParam().getType().asArrayType().getComponentType();
-            }
-            return rmd.getParam(pos).getType();
+            ResolvedMethodDeclaration declaration = method.getCorrespondingDeclaration();
+            ResolvedType declared = typeOfParameterReceiving(declaration, position);
+            return declaration.isStatic() || !solveLambdas
+                    ? declared
+                    : targetType.asMemberOfReceiver(declared, declaration, call);
         }
-        // A method/constructor reference used as a variable initializer has the declared type of
-        // that variable as its target functional interface type.
+        if (parentNode instanceof ObjectCreationExpr) {
+            ObjectCreationExpr creation = (ObjectCreationExpr) parentNode;
+            SymbolReference<ResolvedConstructorDeclaration> constructor = facade.solve(creation);
+            if (!constructor.isSolved()) {
+                throw new UnsolvedSymbolException(
+                        parentNode.toString(), creation.getType().getName().getId());
+            }
+            return typeOfParameterReceiving(
+                    constructor.getCorrespondingDeclaration(),
+                    creation.getArgumentPosition(node, EXCLUDE_ENCLOSED_EXPR));
+        }
         if (parentNode instanceof VariableDeclarator) {
-            VariableDeclarator decExpr = (VariableDeclarator) parentNode;
-            return decExpr.getType().resolve();
+            return facade.convertToUsage(((VariableDeclarator) parentNode).getType());
         }
-        // A method/constructor reference on the right-hand side of an assignment satisfies the
-        // functional interface type of the left-hand side.
         if (parentNode instanceof AssignExpr) {
-            AssignExpr assExpr = (AssignExpr) parentNode;
-            return facade.getType(assExpr.getTarget());
+            return facade.getType(((AssignExpr) parentNode).getTarget());
         }
-        // A method/constructor reference in a return statement satisfies the return type of the
-        // nearest enclosing method declaration.  If a LambdaExpr is encountered first, the context
-        // is lambda-local and is not handled here (lambda return types are themselves context-
-        // dependent and resolved separately).
-        if (parentNode instanceof ReturnStmt) {
-            Node current = parentNode;
-            while (current.getParentNode().isPresent()) {
-                current = current.getParentNode().get();
-                if (current instanceof LambdaExpr) {
-                    break;
-                }
-                if (current instanceof MethodDeclaration) {
-                    return ((MethodDeclaration) current).getType().resolve();
-                }
+        if (parentNode instanceof CastExpr) {
+            return facade.convertToUsage(((CastExpr) parentNode).getType());
+        }
+        if (parentNode instanceof ConditionalExpr) {
+            return targetTypeOfFunctionalExpression((Expression) parentNode, solveLambdas);
+        }
+        // the result of a method, or of a lambda
+        boolean isLambdaBody = parentNode instanceof ExpressionStmt
+                && parentNode
+                        .getParentNode()
+                        .filter(LambdaExpr.class::isInstance)
+                        .isPresent();
+        if (parentNode instanceof ReturnStmt || isLambdaBody) {
+            Optional<Node> enclosing = parentNode.findAncestor(
+                    ancestor -> ancestor instanceof MethodDeclaration || ancestor instanceof LambdaExpr, Node.class);
+            if (enclosing.filter(MethodDeclaration.class::isInstance).isPresent()) {
+                return facade.convertToUsage(((MethodDeclaration) enclosing.get()).getType());
+            }
+            Optional<FunctionType> function =
+                    enclosing.flatMap(lambda -> FunctionType.of(facade.getType(lambda, solveLambdas)));
+            if (function.isPresent()) {
+                return function.get().getReturnType();
             }
         }
         throw new UnsupportedOperationException(
-                "The type of a method reference expr depends on the position and its return value");
+                "The type of a lambda or of a method reference depends on the position and its return value");
+    }
+
+    /** The type of the parameter that receives an argument: for a variable arity parameter, its component type. */
+    private static ResolvedType typeOfParameterReceiving(ResolvedMethodLikeDeclaration method, int position) {
+        ResolvedType type = MethodResolutionLogic.getMethodsExplicitAndVariadicParameterType(method, position);
+        return type.isArray() && method.hasVariadicParameter() && position >= method.getNumberOfParams() - 1
+                ? type.asArrayType().getComponentType()
+                : type;
     }
 
     @Override

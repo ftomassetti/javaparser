@@ -71,7 +71,7 @@ public class Issue5089Test extends AbstractResolutionTest {
 
         LambdaExpr accumulator = cu.findFirst(LambdaExpr.class).get();
         assertEquals(
-                "java.util.function.BiFunction<java.lang.Integer, ? super java.lang.String, java.lang.Integer>",
+                "java.util.function.BiFunction<java.lang.Integer, java.lang.String, java.lang.Integer>",
                 accumulator.calculateResolvedType().describe());
     }
 }

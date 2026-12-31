@@ -56,6 +56,16 @@ public class TypeHelper {
         return usedInferenceVariables(type).isEmpty();
     }
 
+    /** Whether the type mentions a type variable or an inference variable. */
+    public static boolean mentionsTypeVariables(ResolvedType type) {
+        boolean[] found = new boolean[1];
+        replaceVariables(type, variable -> {
+            found[0] = true;
+            return variable;
+        });
+        return found[0];
+    }
+
     /**
      * Rebuilds a type, replacing the type variables and the inference variables it mentions by what the function
      * gives for them. The function returns the variable itself to leave it as it is.
@@ -143,21 +153,26 @@ public class TypeHelper {
         if (s.isNull() || s.equals(t)) {
             return true;
         }
-        if (t instanceof ResolvedCapturedType
+        if (t instanceof ResolvedIntersectionType) {
+            return ((ResolvedIntersectionType) t).getElements().stream().allMatch(element -> isSubtype(s, element));
+        }
+        if (s instanceof ResolvedIntersectionType) {
+            return ((ResolvedIntersectionType) s).getElements().stream().anyMatch(element -> isSubtype(element, t));
+        }
+        // a type variable has a lower bound when it comes from the capture of ? super B
+        if (t.isTypeVariable()
                 && t.asTypeParameter().hasLowerBound()
                 && isSubtype(s, t.asTypeParameter().getLowerBound())) {
             return true;
         }
         if (s.isTypeVariable()) {
-            List<ResolvedTypeParameterDeclaration.Bound> bounds =
-                    s.asTypeParameter().getBounds();
-            return bounds.isEmpty()
-                    ? t.isReferenceType() && t.asReferenceType().isJavaLangObject()
-                    : bounds.stream().anyMatch(bound -> bound.isExtends() && isSubtype(bound.getType(), t));
+            boolean isObject = t.isReferenceType() && t.asReferenceType().isJavaLangObject();
+            return isObject
+                    || s.asTypeParameter().getBounds().stream()
+                            .anyMatch(bound -> bound.isExtends() && isSubtype(bound.getType(), t));
         }
         if (t.isTypeVariable()) {
-            return s instanceof ResolvedIntersectionType
-                    && ((ResolvedIntersectionType) s).getElements().contains(t);
+            return false;
         }
         return t.isAssignableBy(s);
     }

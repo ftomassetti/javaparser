@@ -21,25 +21,38 @@
 
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
+import com.github.javaparser.ast.DataKey;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.*;
+import com.github.javaparser.ast.nodeTypes.NodeWithArguments;
+import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
+import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedInterfaceDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
+import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
+import com.github.javaparser.resolution.types.ResolvedCapturedType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
+import com.github.javaparser.symbolsolver.javaparsermodel.TargetType;
+import com.github.javaparser.symbolsolver.javaparsermodel.contexts.LambdaExprContext;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.SubtypeOfBound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.ThrowsBound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.constraintformulas.ExpressionCompatibleWithType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.constraintformulas.TypeCompatibleWithType;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedList;
-import java.util.List;
-import java.util.Optional;
+import com.github.javaparser.symbolsolver.resolution.typeinference.constraintformulas.TypeSameAsType;
+import java.util.*;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * The API exposed by the TypeInference subsystem.
@@ -48,7 +61,6 @@ import java.util.function.UnaryOperator;
  */
 public class TypeInference {
 
-    private final ResolvedType object;
     private TypeSolver typeSolver;
 
     public TypeInference(TypeSolver typeSolver) {
@@ -56,7 +68,6 @@ public class TypeInference {
             throw new NullPointerException();
         }
         this.typeSolver = typeSolver;
-        this.object = new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject());
     }
 
     ///
@@ -77,94 +88,503 @@ public class TypeInference {
     /// Public instance methods
     ///
 
+    /** The types that the inference has given to the parameters of an implicitly typed lambda. */
+    public static final DataKey<List<ResolvedType>> PARAMETER_TYPES_OF_LAMBDA = new DataKey<List<ResolvedType>>() {};
+
     /**
-     * Infers the type arguments of the invocation of a generic method that provides no explicit type arguments, and
-     * gives the return type of the invocation (JLS §18.5.1 and §18.5.2). The arguments are taken as standalone
-     * expressions, each with its type.
+     * Infers the invocation type of a method call and of the method calls that are among its arguments or are
+     * results of its lambda arguments: their types depend on each other (JLS §18.5.1, §18.5.2).
      *
-     * @param asMemberOfReceiver replaces the type parameters of the class that declares the method by the type
-     *     arguments of the type the method is invoked on
-     * @param targetType the target type of the invocation, when it is a poly expression and the target type is
-     *     known
-     * @param hasUnknownTargetType whether the invocation is a poly expression whose target type is not known. Its
-     *     return type is then given only if the arguments determine it.
-     * @return the return type, or empty when the method is not applicable to the arguments or the inference needs
-     *     something that is not implemented
+     * <ul>
+     * <li>There is no inference when the method of the call is not found.</li>
+     * <li>The method of each call is the one that {@link JavaParserFacade#solve(MethodCallExpr, boolean)} chooses.</li>
+     * <li>With functional arguments, the types of the parameters of the implicitly typed lambdas are stored in the
+     * lambdas, under {@link #PARAMETER_TYPES_OF_LAMBDA}, before their bodies are typed.</li>
+     * <li>Without functional arguments, lambdas and method references are ignored, as arguments that are not
+     * pertinent to applicability (§15.12.2.2). Constructor references are not ignored.</li>
+     * </ul>
+     *
+     * @param targetType gives the target type of the call, when it is a poly expression in an assignment context
+     * @param hasUnknownTargetType whether the call has a target type that is not given: it is an argument of an
+     *     invocation that is inferred later. The type parameters that the arguments do not determine then stay in
+     *     the return type.
+     * @return the invocation types, or empty when the bounds cannot be resolved
      */
-    public Optional<ResolvedType> returnTypeOfInvocation(
-            ResolvedMethodDeclaration method,
-            UnaryOperator<ResolvedType> asMemberOfReceiver,
-            List<ResolvedType> argumentTypes,
-            Optional<ResolvedType> targetType,
+    public Optional<Map<MethodCallExpr, InvocationType>> invocationTypes(
+            MethodCallExpr call,
+            Supplier<Optional<ResolvedType>> targetType,
+            boolean withFunctionalArguments,
             boolean hasUnknownTargetType) {
-        List<ResolvedTypeParameterDeclaration> Ps = method.getTypeParameters();
-        List<InferenceVariable> alphas = InferenceVariable.instantiate(Ps);
-        // θ = [P1:=α1, ..., Pp:=αp]
-        UnaryOperator<ResolvedType> theta = type -> asMemberOfReceiver.apply(
-                TypeHelper.replaceVariables(type, variable -> inferenceVariableOf(variable, Ps, alphas)));
+        return new Inference().run(call, targetType, withFunctionalArguments, hasUnknownTargetType);
+    }
 
-        // B1: the bounds of the type parameters, and throws α for the ones that appear in the throws clause
-        BoundSet B1 = BoundSet.empty();
-        for (int i = 0; i < Ps.size(); i++) {
-            for (ResolvedTypeParameterDeclaration.Bound bound : Ps.get(i).getBounds()) {
-                B1 = B1.withBound(new SubtypeOfBound(alphas.get(i), theta.apply(bound.getType())));
-            }
-            if (B1.getProperUpperBoundsFor(alphas.get(i)).isEmpty()) {
-                B1 = B1.withBound(new SubtypeOfBound(alphas.get(i), object));
-            }
-            if (appearInThrowsClause(Ps.get(i), method)) {
-                B1 = B1.withBound(new ThrowsBound(alphas.get(i)));
-            }
+    private ResolvedType object() {
+        return new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject());
+    }
+
+    /** In a list of parameter types whose first one is the receiver, the index of the first argument. */
+    private static final int RECEIVER_AND_FIRST_ARGUMENT = 1;
+
+    /** One method call that takes part in an inference, with its types that mention inference variables. */
+    private static class Site {
+        final MethodCallExpr call;
+        final ResolvedMethodDeclaration method;
+        final List<InferenceVariable> alphas;
+        final List<ResolvedType> formalParameterTypes = new ArrayList<>();
+        ResolvedType returnType;
+
+        Site(MethodCallExpr call, ResolvedMethodDeclaration method, List<InferenceVariable> alphas) {
+            this.call = call;
+            this.method = method;
+            this.alphas = alphas;
         }
+    }
 
-        // B2: applicability by loose invocation and then by variable arity invocation (§15.12.2.3, §15.12.2.4)
-        Optional<BoundSet> B2 = Optional.empty();
-        for (boolean variableArity : Arrays.asList(false, true)) {
-            Optional<List<ResolvedType>> Fs = formalParameterTypes(method, argumentTypes.size(), variableArity);
-            if (!B2.isPresent() && Fs.isPresent()) {
-                ConstraintFormulaSet C = ConstraintFormulaSet.empty();
-                for (int i = 0; i < argumentTypes.size(); i++) {
-                    C = C.withConstraint(new TypeCompatibleWithType(
-                            typeSolver,
-                            argumentTypes.get(i),
-                            theta.apply(Fs.get().get(i))));
+    /** A lambda or a method reference, with the type that its context expects. */
+    private static class FunctionalArgument {
+        final Expression expression;
+        final ResolvedType targetType;
+
+        FunctionalArgument(Expression expression, ResolvedType targetType) {
+            this.expression = expression;
+            this.targetType = targetType;
+        }
+    }
+
+    /** The state of one inference: the bounds found so far, on the inference variables of all its calls. */
+    private class Inference {
+        private final JavaParserFacade facade = JavaParserFacade.get(typeSolver);
+        private final TargetType targetTypes = new TargetType(facade);
+        private final List<Site> sites = new ArrayList<>();
+        private final Deque<FunctionalArgument> functionalArguments = new ArrayDeque<>();
+        private BoundSet bounds = BoundSet.empty();
+
+        Optional<Map<MethodCallExpr, InvocationType>> run(
+                MethodCallExpr call,
+                Supplier<Optional<ResolvedType>> targetTypeOfCall,
+                boolean withFunctionalArguments,
+                boolean hasUnknownTargetType) {
+            Optional<Site> root = add(call);
+            if (!root.isPresent()) {
+                return Optional.empty();
+            }
+            ResolvedType returnType = root.get().returnType;
+            // If the invocation is a poly expression, its return type is compatible with its target type. When
+            // the return type is an inference variable and the target type is primitive, the variable is
+            // resolved without the target type (§18.5.2.1).
+            Optional<ResolvedType> targetType =
+                    TypeHelper.isProperType(returnType) ? Optional.empty() : targetTypeOfCall.get();
+            boolean returnsVariableToPrimitive = returnType.isInferenceVariable()
+                    && targetType.filter(ResolvedType::isPrimitive).isPresent();
+            if (targetType.isPresent() && !returnsVariableToPrimitive) {
+                BoundSet withTargetType =
+                        incorporated(new TypeCompatibleWithType(typeSolver, capture(returnType), targetType.get()));
+                if (!withTargetType.containsFalse()) {
+                    bounds = withTargetType;
                 }
-                B2 = Optional.of(B1.incorporate(C.reduce(typeSolver), typeSolver))
-                        .filter(bounds -> !bounds.containsFalse());
             }
-        }
-        if (!B2.isPresent()) {
-            return Optional.empty();
+            // The lambdas and the method references come last: the types of their parameters depend on the
+            // bounds found so far (§18.5.2.2)
+            while (!functionalArguments.isEmpty() && !bounds.containsFalse()) {
+                FunctionalArgument argument = functionalArguments.poll();
+                if (withFunctionalArguments || isConstructorReference(argument.expression)) {
+                    constrain(argument);
+                }
+            }
+            // When the target type is not known, a type parameter that only has upper bounds is not determined
+            // yet: it stays in the result, for the invocation that this one is an argument of.
+            BoundSet boundsBeforeResolution = bounds;
+            UnaryOperator<ResolvedType> undetermined = variable -> {
+                boolean isUndetermined = hasUnknownTargetType
+                        && variable.isInferenceVariable()
+                        && !boundsBeforeResolution.isDetermined((InferenceVariable) variable);
+                return isUndetermined
+                        ? new ResolvedTypeVariable(((InferenceVariable) variable).getTypeParameterDeclaration())
+                        : variable;
+            };
+            List<InferenceVariable> all = new ArrayList<>();
+            sites.forEach(site -> all.addAll(site.alphas));
+            return bounds.resolve(all, typeSolver).map(resolved -> {
+                Map<MethodCallExpr, InvocationType> types = new LinkedHashMap<>();
+                for (Site site : sites) {
+                    types.put(
+                            site.call,
+                            new InvocationType(
+                                    site.method,
+                                    site.formalParameterTypes.stream()
+                                            .map(type -> instantiated(type, resolved))
+                                            .collect(Collectors.toList()),
+                                    instantiated(
+                                            TypeHelper.replaceVariables(site.returnType, undetermined), resolved)));
+                }
+                return types;
+            });
         }
 
-        // B3: if the invocation is a poly expression, its return type is compatible with the target type T. When
-        // the return type is an inference variable and T is a primitive type, the variable is resolved in B2.
-        ResolvedType R = theta.apply(method.getReturnType());
-        BoundSet B3 = B2.get();
-        if (hasUnknownTargetType
-                && !TypeHelper.usedInferenceVariables(R).stream().allMatch(B3::hasInstantiationOrProperLowerBound)) {
-            return Optional.empty();
+        /**
+         * Adds the bounds that the declarations of the type parameters imply on their inference variables, and
+         * throws α for the type parameters that are thrown (§18.1.3).
+         */
+        private void declare(
+                List<ResolvedTypeParameterDeclaration> Ps,
+                List<InferenceVariable> alphas,
+                UnaryOperator<ResolvedType> theta,
+                Predicate<ResolvedTypeParameterDeclaration> isThrown) {
+            BoundSet boundsOfTypeParameters = BoundSet.empty();
+            for (int i = 0; i < Ps.size(); i++) {
+                InferenceVariable alpha = alphas.get(i);
+                for (ResolvedTypeParameterDeclaration.Bound bound : Ps.get(i).getBounds()) {
+                    boundsOfTypeParameters =
+                            boundsOfTypeParameters.withBound(new SubtypeOfBound(alpha, theta.apply(bound.getType())));
+                }
+                if (boundsOfTypeParameters.getProperUpperBoundsFor(alpha).isEmpty()) {
+                    boundsOfTypeParameters = boundsOfTypeParameters.withBound(new SubtypeOfBound(alpha, object()));
+                }
+                if (isThrown.test(Ps.get(i))) {
+                    boundsOfTypeParameters = boundsOfTypeParameters.withBound(new ThrowsBound(alpha));
+                }
+            }
+            bounds = bounds.incorporate(boundsOfTypeParameters, typeSolver);
         }
-        if (targetType.isPresent()
-                && !(R.isInferenceVariable() && targetType.get().isPrimitive())) {
-            BoundSet withTargetType = B3.incorporate(
-                    ConstraintFormulaSet.empty()
-                            .withConstraint(new TypeCompatibleWithType(typeSolver, R, targetType.get()))
-                            .reduce(typeSolver),
-                    typeSolver);
-            if (!withTargetType.containsFalse()) {
-                B3 = withTargetType;
+
+        /** Adds a call: the bounds of its type parameters, and the constraints that its arguments imply. */
+        private Optional<Site> add(MethodCallExpr call) {
+            SymbolReference<ResolvedMethodDeclaration> solved = facade.solve(call, false);
+            if (!solved.isSolved()) {
+                return Optional.empty();
+            }
+            ResolvedMethodDeclaration method = solved.getCorrespondingDeclaration();
+            boolean inferTypeArguments = !call.getTypeArguments().isPresent();
+            List<ResolvedTypeParameterDeclaration> Ps =
+                    inferTypeArguments ? method.getTypeParameters() : Collections.emptyList();
+            Site site = new Site(call, method, InferenceVariable.instantiate(Ps));
+            sites.add(site);
+            boolean isMemberOfGenericType = !method.isStatic()
+                    && !method.declaringType().getTypeParameters().isEmpty();
+            Optional<ResolvedReferenceType> receiver = isMemberOfGenericType
+                    ? targetTypes.receiverOf(method, call).map(type -> capture(type)
+                            .asReferenceType())
+                    : Optional.empty();
+            // θ = [P1:=α1, ..., Pp:=αp], on types taken as members of the type the method is invoked on
+            UnaryOperator<ResolvedType> theta = type -> {
+                ResolvedType withVariables =
+                        TypeHelper.replaceVariables(type, variable -> inferenceVariableOf(variable, Ps, site.alphas));
+                return receiver.map(parameterization -> TargetType.asMemberOf(withVariables, parameterization))
+                        .orElse(withVariables);
+            };
+            UnaryOperator<ResolvedType> thetaAndTypeArguments =
+                    inferTypeArguments ? theta : type -> theta.apply(withExplicitTypeArguments(type, method, call));
+            declare(Ps, site.alphas, theta, typeParameter -> appearInThrowsClause(typeParameter, method));
+            site.returnType = thetaAndTypeArguments.apply(method.getReturnType());
+            List<Expression> arguments = call.getArguments();
+            List<ResolvedType> Fs = formalParameterTypes(method, arguments.size(), isVariableArity(method, arguments))
+                    .orElseThrow(() -> new UnsolvedSymbolException(call.getNameAsString()));
+            for (int i = 0; i < arguments.size(); i++) {
+                ResolvedType F = thetaAndTypeArguments.apply(Fs.get(i));
+                site.formalParameterTypes.add(F);
+                constrain(arguments.get(i), F);
+            }
+            return Optional.of(site);
+        }
+
+        /** ‹expression → T› (§18.2.1) */
+        private void constrain(Expression expression, ResolvedType T) {
+            Expression e = withoutParentheses(expression);
+            if (e instanceof LambdaExpr || e instanceof MethodReferenceExpr) {
+                constrainByDeclaredParameters(e, T);
+                functionalArguments.add(new FunctionalArgument(e, T));
+                return;
+            }
+            if (e instanceof ConditionalExpr) {
+                constrain(((ConditionalExpr) e).getThenExpr(), T);
+                constrain(((ConditionalExpr) e).getElseExpr(), T);
+                return;
+            }
+            Optional<Site> nested = e instanceof MethodCallExpr ? add((MethodCallExpr) e) : Optional.empty();
+            ResolvedType S = nested.isPresent() ? nested.get().returnType : facade.getType(e);
+            if (!S.isVoid()) {
+                bounds = incorporated(new TypeCompatibleWithType(typeSolver, capture(S), T));
             }
         }
-        return B3.performResolution(alphas, typeSolver).map(instantiations -> instantiations.apply(R));
+
+        /**
+         * The declared types of the parameters of an explicitly typed lambda are the types of the parameters of
+         * the function type (§18.2.1). This is known before the other lambdas are looked at: such a lambda is
+         * pertinent to applicability (§15.12.2.2).
+         */
+        private void constrainByDeclaredParameters(Expression e, ResolvedType T) {
+            boolean isExplicitlyTyped = e instanceof LambdaExpr
+                    && ((LambdaExpr) e).getParameters().stream().noneMatch(LambdaExprContext::isImplicitlyTyped);
+            Optional<FunctionType> function = isExplicitlyTyped ? FunctionType.of(groundType(T)) : Optional.empty();
+            if (!function.isPresent()) {
+                return;
+            }
+            List<ResolvedType> Ps = function.get().getParameterTypes();
+            LambdaExpr lambda = (LambdaExpr) e;
+            for (int i = 0; i < Ps.size() && i < lambda.getParameters().size(); i++) {
+                ResolvedType declared =
+                        facade.convertToUsage(lambda.getParameter(i).getType());
+                bounds = incorporated(new TypeSameAsType(typeSolver, declared, Ps.get(i)));
+            }
+        }
+
+        /** ‹lambda → T› and ‹method reference → T›, once the other arguments have given their bounds. */
+        private void constrain(FunctionalArgument argument) {
+            Optional<FunctionType> function = FunctionType.of(groundType(argument.targetType));
+            if (!function.isPresent()) {
+                return;
+            }
+            List<ResolvedType> Ps = function.get().getParameterTypes();
+            ResolvedType R = function.get().getReturnType();
+            if (argument.expression instanceof LambdaExpr) {
+                constrain((LambdaExpr) argument.expression, Ps, R);
+            } else {
+                constrain((MethodReferenceExpr) argument.expression, Ps, R);
+            }
+        }
+
+        /** A lambda, for a function type with parameter types Ps and return type R (§18.2.1, §18.5.2.2). */
+        private void constrain(LambdaExpr lambda, List<ResolvedType> Ps, ResolvedType R) {
+            if (lambda.getParameters().size() != Ps.size()) {
+                bounds = bounds.withBound(Bound.falseBound());
+                return;
+            }
+            if (lambda.getParameters().stream().anyMatch(LambdaExprContext::isImplicitlyTyped)) {
+                // the inference variables that the types of the parameters mention are resolved first
+                Optional<List<ResolvedType>> parameterTypes = resolved(Ps);
+                if (!parameterTypes.isPresent()) {
+                    return;
+                }
+                lambda.setData(PARAMETER_TYPES_OF_LAMBDA, parameterTypes.get());
+            }
+            if (!R.isVoid()) {
+                resultExpressions(lambda).forEach(result -> constrain(result, R));
+            }
+        }
+
+        /**
+         * A method reference, for a function type with parameter types Ps and return type R: the method is searched
+         * with the types of the parameters, once resolved, and its return type is compatible with R.
+         */
+        private void constrain(MethodReferenceExpr reference, List<ResolvedType> Ps, ResolvedType R) {
+            if (R.isVoid()) {
+                return;
+            }
+            Optional<ResolvedType> returned;
+            if (reference.isConstructorReference()) {
+                returned = typeCreatedBy(reference, Ps);
+            } else {
+                returned = resolved(Ps)
+                        .map(parameterTypes -> returnTypeOf(
+                                facade.toMethodUsage(reference, parameterTypes), reference, parameterTypes))
+                        .filter(type -> !type.isVoid());
+            }
+            returned.ifPresent(type -> bounds = incorporated(new TypeCompatibleWithType(typeSolver, type, R)));
+        }
+
+        /**
+         * The return type of the method that a reference denotes. The type parameters of a generic method, without
+         * type arguments in the reference, are inference variables, that the types of the parameters of the
+         * function type constrain as arguments would (§18.2.1).
+         */
+        private ResolvedType returnTypeOf(MethodUsage method, MethodReferenceExpr reference, List<ResolvedType> Ps) {
+            List<ResolvedTypeParameterDeclaration> typeParameters =
+                    method.getDeclaration().getTypeParameters();
+            if (typeParameters.isEmpty() || reference.getTypeArguments().isPresent()) {
+                return method.returnType();
+            }
+            List<InferenceVariable> alphas = InferenceVariable.instantiate(typeParameters);
+            UnaryOperator<ResolvedType> theta = declared -> TypeHelper.replaceVariables(
+                    declared, variable -> inferenceVariableOf(variable, typeParameters, alphas));
+            declare(typeParameters, alphas, theta, typeParameter -> false);
+            // with a type before ::, the first parameter of the function type may be the receiver
+            int receivers = Ps.size() - method.getNoParams();
+            boolean sameArity = receivers == 0 || receivers == RECEIVER_AND_FIRST_ARGUMENT;
+            for (int i = 0; sameArity && i < method.getNoParams(); i++) {
+                ResolvedType F = theta.apply(method.getParamType(i));
+                bounds = incorporated(new TypeCompatibleWithType(typeSolver, Ps.get(i + receivers), F));
+            }
+            return theta.apply(method.returnType());
+        }
+
+        /**
+         * The type of the objects that a constructor reference creates (§15.13.1). For a generic class without
+         * type arguments, the type arguments are inference variables, that the constructor with as many
+         * parameters as the function type constrains, when there is only one.
+         */
+        private Optional<ResolvedType> typeCreatedBy(MethodReferenceExpr reference, List<ResolvedType> Ps) {
+            if (!(reference.getScope() instanceof TypeExpr)) {
+                return Optional.empty();
+            }
+            ResolvedType type = facade.convertToUsage(((TypeExpr) reference.getScope()).getType());
+            if (!type.isReferenceType() || !type.asReferenceType().isRawType()) {
+                return Optional.of(type);
+            }
+            ResolvedReferenceTypeDeclaration declaration =
+                    type.asReferenceType().getTypeDeclaration().get();
+            List<ResolvedConstructorDeclaration> constructors = declaration.getConstructors().stream()
+                    .filter(constructor ->
+                            constructor.getNumberOfParams() == Ps.size() && !constructor.hasVariadicParameter())
+                    .collect(Collectors.toList());
+            if (constructors.size() != 1) {
+                return Optional.empty();
+            }
+            List<ResolvedTypeParameterDeclaration> typeParameters = declaration.getTypeParameters();
+            List<InferenceVariable> alphas = InferenceVariable.instantiate(typeParameters);
+            UnaryOperator<ResolvedType> theta = declared -> TypeHelper.replaceVariables(
+                    declared, variable -> inferenceVariableOf(variable, typeParameters, alphas));
+            declare(typeParameters, alphas, theta, typeParameter -> false);
+            for (int i = 0; i < Ps.size(); i++) {
+                ResolvedType F = theta.apply(constructors.get(0).getParam(i).getType());
+                bounds = incorporated(new TypeCompatibleWithType(typeSolver, Ps.get(i), F));
+            }
+            return Optional.of(theta.apply(ReferenceTypeImpl.undeterminedParameters(declaration)));
+        }
+
+        /** Resolves the inference variables that the types mention, and gives the types with their instantiations. */
+        private Optional<List<ResolvedType>> resolved(List<ResolvedType> types) {
+            Set<InferenceVariable> variables = new LinkedHashSet<>();
+            types.forEach(type -> variables.addAll(TypeHelper.usedInferenceVariables(type)));
+            Optional<BoundSet> resolved = bounds.resolve(variables, typeSolver);
+            if (!resolved.isPresent()) {
+                bounds = bounds.withBound(Bound.falseBound());
+                return Optional.empty();
+            }
+            bounds = resolved.get();
+            return Optional.of(types.stream()
+                    .map(type -> instantiated(type, resolved.get()))
+                    .collect(Collectors.toList()));
+        }
+
+        /**
+         * Capture conversion (§5.1.10) of the type of an argument or of a receiver.
+         * <ul>
+         * <li>An expression whose type is a captured type variable is taken by its upper bound, as javac does
+         * though the JLS does not say so: {@code tuple(t)} with {@code t} of type {@code capture of ? extends T}
+         * is a {@code Tuple1<T>}.</li>
+         * <li>A wildcard whose bound mentions an inference variable stays: its capture would need the bounds of
+         * §18.3.2.</li>
+         * </ul>
+         */
+        private ResolvedType capture(ResolvedType type) {
+            if (type instanceof ResolvedCapturedType) {
+                return capture(((ResolvedCapturedType) type).getUpperBound());
+            }
+            if (type.isWildcard()) {
+                return capture(TypeHelper.upperBoundOfWildcard(type.asWildcard(), typeSolver));
+            }
+            boolean hasOnlyProperWildcards = type.isReferenceType()
+                    && type.asReferenceType().typeParametersValues().stream()
+                            .allMatch(typeArgument ->
+                                    !typeArgument.isWildcard() || TypeHelper.isProperType(typeArgument));
+            return hasOnlyProperWildcards ? type.capture() : type;
+        }
+
+        private ResolvedType instantiated(ResolvedType type, BoundSet resolved) {
+            return TypeHelper.replaceVariables(
+                    type,
+                    variable -> variable.isInferenceVariable()
+                            ? resolved.instantiation((InferenceVariable) variable)
+                                    .orElse(variable)
+                            : variable);
+        }
+
+        private BoundSet incorporated(ConstraintFormula formula) {
+            return bounds.incorporate(
+                    ConstraintFormulaSet.empty().withConstraint(formula).reduce(typeSolver), typeSolver);
+        }
+
+        /** Whether the arguments are passed by variable arity invocation (§15.12.2.4). */
+        private boolean isVariableArity(ResolvedMethodDeclaration method, List<Expression> arguments) {
+            if (!method.hasVariadicParameter()) {
+                return false;
+            }
+            if (arguments.size() != method.getNumberOfParams()) {
+                return true;
+            }
+            Expression last = withoutParentheses(arguments.get(arguments.size() - 1));
+            if (last instanceof LambdaExpr || last instanceof MethodReferenceExpr) {
+                return true;
+            }
+            ResolvedType typeOfLast = facade.getType(last, false);
+            return !typeOfLast.isArray() && !typeOfLast.isNull();
+        }
+    }
+
+    /** A constructor reference says what it gives without the types of its parameters. */
+    private static boolean isConstructorReference(Expression expression) {
+        return expression instanceof MethodReferenceExpr && ((MethodReferenceExpr) expression).isConstructorReference();
+    }
+
+    private static boolean isArgumentOfInvocation(Expression expression) {
+        Optional<Node> parent = expression.getParentNode();
+        if (parent.filter(EnclosedExpr.class::isInstance).isPresent()) {
+            return isArgumentOfInvocation((Expression) parent.get());
+        }
+        return parent.filter(NodeWithArguments.class::isInstance)
+                .filter(invocation ->
+                        ((NodeWithArguments<?>) invocation).getArguments().contains(expression))
+                .isPresent();
+    }
+
+    private static Expression withoutParentheses(Expression expression) {
+        return expression instanceof EnclosedExpr
+                ? withoutParentheses(((EnclosedExpr) expression).getInner())
+                : expression;
+    }
+
+    /** The expressions whose values a lambda returns: its body, or the expressions of its return statements. */
+    private static List<Expression> resultExpressions(LambdaExpr lambda) {
+        if (lambda.getExpressionBody().isPresent()) {
+            return Collections.singletonList(lambda.getExpressionBody().get());
+        }
+        return lambda.getBody().findAll(ReturnStmt.class).stream()
+                .filter(statement -> statement.findAncestor(LambdaExpr.class).get() == lambda)
+                .filter(statement -> statement.getExpression().isPresent())
+                .map(statement -> statement.getExpression().get())
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * The type whose function type a lambda has to match, when the target type has wildcards (§9.9): each wildcard
+     * is replaced by its bound.
+     */
+    public ResolvedType groundType(ResolvedType type) {
+        if (!type.isReferenceType()) {
+            return type;
+        }
+        return type.asReferenceType().transformTypeParameters(typeArgument -> {
+            if (!typeArgument.isWildcard()) {
+                return typeArgument;
+            }
+            return typeArgument.asWildcard().isBounded()
+                    ? typeArgument.asWildcard().getBoundedType()
+                    : object();
+        });
+    }
+
+    /** The type with the type parameters of the method replaced by the type arguments that the call provides. */
+    private ResolvedType withExplicitTypeArguments(
+            ResolvedType type, ResolvedMethodDeclaration method, MethodCallExpr call) {
+        List<ResolvedTypeParameterDeclaration> Ps = method.getTypeParameters();
+        List<ResolvedType> typeArguments = call.getTypeArguments().get().stream()
+                .map(typeArgument -> JavaParserFacade.get(typeSolver).convertToUsage(typeArgument))
+                .collect(Collectors.toList());
+        if (typeArguments.size() != Ps.size()) {
+            return type;
+        }
+        return TypeHelper.replaceVariables(type, variable -> inferenceVariableOf(variable, Ps, typeArguments));
     }
 
     /** @return αi for the type variable Pi, and the type itself otherwise */
     private static ResolvedType inferenceVariableOf(
-            ResolvedType type, List<ResolvedTypeParameterDeclaration> Ps, List<InferenceVariable> alphas) {
-        if (type.isTypeVariable() && type.asTypeParameter().declaredOnMethod()) {
+            ResolvedType type, List<ResolvedTypeParameterDeclaration> Ps, List<? extends ResolvedType> alphas) {
+        if (type.isTypeVariable()) {
+            ResolvedTypeParameterDeclaration typeParameter = type.asTypeParameter();
             for (int i = 0; i < Ps.size(); i++) {
-                if (Ps.get(i).getName().equals(type.asTypeParameter().getName())) {
+                boolean isSameTypeParameter = Ps.get(i).getName().equals(typeParameter.getName())
+                        && Ps.get(i).declaredOnMethod() == typeParameter.declaredOnMethod();
+                if (isSameTypeParameter) {
                     return alphas.get(i);
                 }
             }
@@ -735,7 +1155,7 @@ public class TypeInference {
             // - If Pl has no TypeBound, the bound αl <: Object appears in the set.
 
             if (Pl.getBounds().isEmpty()) {
-                boundSet = boundSet.withBound(new SubtypeOfBound(alphaL, object));
+                boundSet = boundSet.withBound(new SubtypeOfBound(alphaL, object()));
             } else {
 
                 // - Otherwise, for each type T delimited by & in the TypeBound, the bound αl <: T[P1:=α1, ..., Pp:=αp]
@@ -755,7 +1175,7 @@ public class TypeInference {
                     boundSet = boundSet.withBound(new SubtypeOfBound(alphaL, TWithSubstitutions));
 
                     if (boundSet.getProperUpperBoundsFor(alphaL).isEmpty()) {
-                        boundSet = boundSet.withBound(new SubtypeOfBound(alphaL, object));
+                        boundSet = boundSet.withBound(new SubtypeOfBound(alphaL, object()));
                     }
                 }
             }
