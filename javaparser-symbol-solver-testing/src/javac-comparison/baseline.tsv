@@ -119,9 +119,9 @@ guava	TYPE	LambdaExpr	unsolved	11
 guava	TYPE	LambdaExpr	wrong	113
 guava	TYPE	LongLiteralExpr	ok	271
 guava	TYPE	MethodCallExpr	exception	107
-guava	TYPE	MethodCallExpr	ok	24398
+guava	TYPE	MethodCallExpr	ok	24400
 guava	TYPE	MethodCallExpr	unsolved	163
-guava	TYPE	MethodCallExpr	wrong	658
+guava	TYPE	MethodCallExpr	wrong	656
 guava	TYPE	MethodReferenceExpr	exception	24
 guava	TYPE	MethodReferenceExpr	ok	72
 guava	TYPE	MethodReferenceExpr	unsolved	1
