@@ -92,7 +92,7 @@ class ReflectionClassAdapter {
 
     public List<ResolvedReferenceType> getAncestors() {
         List<ResolvedReferenceType> ancestors = new LinkedList<>();
-        if ((typeDeclaration.isClass() || typeDeclaration.isRecord())
+        if ((typeDeclaration.isClass() || typeDeclaration.isRecord() || typeDeclaration.isEnum())
                 && !Object.class.getCanonicalName().equals(clazz.getCanonicalName())) {
             if (getSuperClass().isPresent()) {
                 ReferenceTypeImpl superClass = getSuperClass().get();
