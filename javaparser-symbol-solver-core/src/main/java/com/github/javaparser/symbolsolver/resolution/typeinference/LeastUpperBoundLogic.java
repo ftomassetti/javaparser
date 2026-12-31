@@ -29,6 +29,7 @@ import com.github.javaparser.resolution.model.typesystem.NullType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedCapturedType;
+import com.github.javaparser.resolution.types.ResolvedIntersectionType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
@@ -75,9 +76,8 @@ public class LeastUpperBoundLogic {
     /**
      * See JLS 4.10.4. Least Upper Bound.
      * <p>
-     * This implementation approximates the lub specified by the JLS: when the minimal erased candidate set contains
-     * several types, the lub should be their intersection {@code Best(W1) & ... & Best(Wr)}, but only one of them is
-     * returned, classes first, then interfaces in the order of their qualified names.
+     * When the minimal erased candidate set contains several types, the lub is their intersection
+     * {@code Best(W1) & ... & Best(Wr)}, classes first, then interfaces in the order of their qualified names.
      *
      * @return the least upper bound of the types, or {@code null} if no shared supertype is found (for example for
      *     primitive types, which have no supertype here)
@@ -261,28 +261,36 @@ public class LeastUpperBoundLogic {
         // However, a compiler for the Java programming language must implement lub() as specified above.
         //
 
-        ResolvedType erasedBest = best(minimalErasedCandidates);
-
-        // It is possible that the lub() function yields an infinite type.
-        // This is permissible, and a compiler for the Java programming language must recognize such situations and
-        // represent them appropriately using cyclic data structures.
-        //
-        // The possibility of an infinite type stems from the recursive calls to lub().
-        // Readers familiar with recursive types should note that an infinite type is not the same as a recursive type.
-        Collection<ResolvedType> erasedTypeParameterizations = relevantParameterizations.get(erasedBest);
-        if (!erasedTypeParameterizations.contains(erasedBest)) {
-            Set<ResolvedType> searchedTypes = new LinkedHashSet<>(resolvedTypes);
-            // if the lub of these types is already being computed further up the call stack (infinite type),
-            // we interrupt calculation and use the erasure of the parameterized type instead
-            if (lubsInProgress.add(searchedTypes)) {
-                try {
-                    return leastContainingParameterization(new ArrayList<>(erasedTypeParameterizations));
-                } finally {
-                    lubsInProgress.remove(searchedTypes);
-                }
-            }
+        // Classes first, then interfaces by name, so that the intersection is always written in the same order
+        sort(minimalErasedCandidates);
+        List<ResolvedType> bests = new ArrayList<>();
+        for (ResolvedType candidate : minimalErasedCandidates) {
+            bests.add(best(candidate, relevantParameterizations.get(candidate), resolvedTypes));
         }
-        return erasedBest;
+        return bests.size() == 1 ? bests.get(0) : new ResolvedIntersectionType(bests);
+    }
+
+    /**
+     * Best(X) = Candidate(X) if X is generic; X otherwise.
+     *
+     * <p>The lub() function may yield an infinite type, from its recursive calls: when the lub of these types is
+     * already being computed further up the call stack, the erasure of the parameterized type is used instead.
+     */
+    private ResolvedType best(
+            ResolvedType erasedCandidate, Collection<ResolvedType> parameterizations, Set<ResolvedType> types) {
+        if (parameterizations.contains(erasedCandidate)) {
+            return erasedCandidate;
+        }
+        Set<ResolvedType> searchedTypes = new LinkedHashSet<>(types);
+        searchedTypes.add(erasedCandidate);
+        if (!lubsInProgress.add(searchedTypes)) {
+            return erasedCandidate;
+        }
+        try {
+            return leastContainingParameterization(new ArrayList<>(parameterizations));
+        } finally {
+            lubsInProgress.remove(searchedTypes);
+        }
     }
 
     /*
@@ -370,6 +378,14 @@ public class LeastUpperBoundLogic {
         ResolvedType concreteType = concreteType(type);
         if (concreteType.isTypeVariable()) return supertypes(concreteType.asTypeVariable());
         if (concreteType.isArray()) return supertypes(concreteType.asArrayType());
+        // The supertypes of an intersection type are those of its elements (JLS 4.10.2)
+        if (concreteType instanceof ResolvedIntersectionType) {
+            Set<ResolvedType> supertypes = new LinkedHashSet<>();
+            ((ResolvedIntersectionType) concreteType)
+                    .getElements()
+                    .forEach(element -> supertypes.addAll(supertypes(element)));
+            return supertypes;
+        }
         return concreteType.isReferenceType() ? supertypes(concreteType.asReferenceType()) : new LinkedHashSet<>();
     }
 
@@ -535,10 +551,8 @@ public class LeastUpperBoundLogic {
         return result;
     }
 
-    private ResolvedType best(List<ResolvedType> minimalCandidates) {
+    private void sort(List<ResolvedType> minimalCandidates) {
         Collections.sort(minimalCandidates, (t1, t2) -> {
-            // Sort minimal candidates by name with classes before interfaces, to guarantee always the same type is
-            // returned when approximated.
             ResolvedReferenceTypeDeclaration t1Symbol =
                     t1.asReferenceType().getTypeDeclaration().get();
             ResolvedReferenceTypeDeclaration t2Symbol =
@@ -554,7 +568,6 @@ public class LeastUpperBoundLogic {
             }
             return t1Symbol.getQualifiedName().compareTo(t2Symbol.getQualifiedName());
         });
-        return minimalCandidates.get(0);
     }
 
     /*

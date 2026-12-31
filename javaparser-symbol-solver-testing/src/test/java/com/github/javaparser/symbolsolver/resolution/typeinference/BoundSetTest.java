@@ -221,9 +221,9 @@ class BoundSetTest {
         BoundSet bounds = incorporate(
                 new SubtypeOfBound(type(StringBuilder.class), alpha),
                 new SubtypeOfBound(type(StringBuffer.class), alpha));
-        assertEquals(
-                "java.lang.AbstractStringBuilder",
-                resolve(bounds, alpha).get().apply(alpha).describe());
+        // with Comparable<...> too since Java 11
+        String lub = resolve(bounds, alpha).get().apply(alpha).describe();
+        assertTrue(lub.startsWith("java.lang.AbstractStringBuilder & java.io.Serializable"), lub);
     }
 
     @Test

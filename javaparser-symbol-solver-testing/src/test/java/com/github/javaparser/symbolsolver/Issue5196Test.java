@@ -21,6 +21,7 @@
 package com.github.javaparser.symbolsolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ast.expr.MethodCallExpr;
@@ -74,25 +75,25 @@ class Issue5196Test extends AbstractResolutionTest {
 
     @Test
     void qualifiedCallDoesNotDependOnTheArgumentOrder() {
-        assertEquals("java.lang.Number", typeOf("Example.two(i, d)"));
-        assertEquals("java.lang.Number", typeOf("Example.two(d, i)"));
+        assertLubOfNumbers("", typeOf("Example.two(i, d)"));
+        assertLubOfNumbers("", typeOf("Example.two(d, i)"));
     }
 
     @Test
     void unqualifiedCall() {
-        assertEquals("java.lang.Number", typeOf("two(i, d)"));
-        assertEquals("java.lang.Number", typeOf("two(d, i)"));
+        assertLubOfNumbers("", typeOf("two(i, d)"));
+        assertLubOfNumbers("", typeOf("two(d, i)"));
     }
 
     @Test
     void callOnThis() {
-        assertEquals("java.lang.Number", typeOf("this.two(i, d)"));
+        assertLubOfNumbers("", typeOf("this.two(i, d)"));
     }
 
     @Test
     void threeArguments() {
-        assertEquals("java.lang.Number", typeOf("Example.three(i, d, l)"));
-        assertEquals("java.lang.Number", typeOf("three(l, d, i)"));
+        assertLubOfNumbers("", typeOf("Example.three(i, d, l)"));
+        assertLubOfNumbers("", typeOf("three(l, d, i)"));
     }
 
     @Test
@@ -103,10 +104,10 @@ class Issue5196Test extends AbstractResolutionTest {
 
     @Test
     void variadicArguments() {
-        assertEquals("java.util.List<java.lang.Number>", typeOf("Arrays.asList(1, 2.0)"));
-        assertEquals("java.util.stream.Stream<java.lang.Number>", typeOf("Stream.of(i, d)"));
-        assertEquals("java.util.List<java.lang.Number>", typeOf("Example.of(i, d)"));
-        assertEquals("java.util.List<java.lang.Number>", typeOf("of(i, d)"));
+        assertLubOfNumbers("java.util.List<", typeOf("Arrays.asList(1, 2.0)"));
+        assertLubOfNumbers("java.util.stream.Stream<", typeOf("Stream.of(i, d)"));
+        assertLubOfNumbers("java.util.List<", typeOf("Example.of(i, d)"));
+        assertLubOfNumbers("java.util.List<", typeOf("of(i, d)"));
     }
 
     @Test
@@ -216,6 +217,15 @@ class Issue5196Test extends AbstractResolutionTest {
     @Test
     void lambdaParameterAsArgument() {
         assertEquals("java.util.stream.Stream<java.lang.Integer>", typeOf("li.stream().map(x -> id(x))"));
-        assertEquals("java.util.stream.Stream<java.lang.Number>", typeOf("li.stream().map(x -> two(x, 2.0))"));
+        assertLubOfNumbers("java.util.stream.Stream<", typeOf("li.stream().map(x -> two(x, 2.0))"));
+    }
+
+    /**
+     * Checks that the type starts with the given text followed by the lub of subclasses of Number: an intersection
+     * type, with the interfaces that they share.
+     */
+    private static void assertLubOfNumbers(String before, String type) {
+        String lub = "java.lang.Number & java.lang.Comparable<? extends java.lang.Number & java.lang.Comparable";
+        assertTrue(type.startsWith(before + lub), type);
     }
 }

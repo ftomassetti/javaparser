@@ -21,6 +21,7 @@
 package com.github.javaparser.symbolsolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
@@ -96,7 +97,8 @@ class Issue5542Test extends AbstractResolutionTest {
 
     @Test
     void intAndString() {
-        assertEquals("java.io.Serializable", typeOf("var r = c ? i : str;"));
+        // an intersection type: Integer and String share other interfaces too
+        assertTrue(typeOf("var r = c ? i : str;").startsWith("java.io.Serializable & java.lang.Comparable<"));
     }
 
     @Test

@@ -20,7 +20,7 @@
 
 package com.github.javaparser.symbolsolver;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ast.CompilationUnit;
@@ -49,6 +49,9 @@ public class Issue3976Test extends AbstractResolutionTest {
         MethodCallExpr methodCallExpr = cu.findFirst(MethodCallExpr.class).get();
 
         ResolvedType rt = methodCallExpr.calculateResolvedType();
-        assertEquals("java.util.Map<java.lang.String, java.lang.Number>", rt.describe());
+        // lub(Integer, Double) is Number & Comparable<...>, with Constable and ConstantDesc too since Java 12
+        assertTrue(
+                rt.describe().startsWith("java.util.Map<java.lang.String, java.lang.Number & java.lang.Comparable<"),
+                rt.describe());
     }
 }

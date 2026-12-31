@@ -21,6 +21,7 @@
 package com.github.javaparser.symbolsolver.resolution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
@@ -236,7 +237,10 @@ class ConditionalExprTest extends AbstractResolutionTest {
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
-        assertEquals("java.lang.Class<? extends java.io.Serializable>", rt5.describe());
+        // with Comparable<...> too since Java 11
+        assertTrue(
+                rt5.describe().startsWith("java.lang.Class<? extends java.io.Serializable & java.lang.CharSequence"),
+                rt5.describe());
         code = "class A { public void m() { java.io.Serializable r = true ?  Integer.valueOf(1) : \"\";}}";
         ResolvedType rt6 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
@@ -303,14 +307,14 @@ class ConditionalExprTest extends AbstractResolutionTest {
 
     @Test
     void aReferenceConditionalInAnotherContextHasTheLeastUpperBoundOfItsOperands() {
-        assertEquals(
-                "java.lang.AbstractStringBuilder",
-                typeOfConditional(
-                        "class A { void m(boolean b, StringBuilder i, StringBuffer s) { (b ? i : s).length(); } }"));
-        assertEquals(
-                "java.lang.AbstractStringBuilder",
-                typeOfConditional(
-                        "class A { void m(boolean b, StringBuilder i, StringBuffer s) { var v = b ? i : s; } }"));
+        // with Comparable<...> too since Java 11
+        String lub = "java.lang.AbstractStringBuilder & java.io.Serializable";
+        String ofReceiver = typeOfConditional(
+                "class A { void m(boolean b, StringBuilder i, StringBuffer s) { (b ? i : s).length(); } }");
+        assertTrue(ofReceiver.startsWith(lub), ofReceiver);
+        String ofVar = typeOfConditional(
+                "class A { void m(boolean b, StringBuilder i, StringBuffer s) { var v = b ? i : s; } }");
+        assertTrue(ofVar.startsWith(lub), ofVar);
     }
 
     @Test
