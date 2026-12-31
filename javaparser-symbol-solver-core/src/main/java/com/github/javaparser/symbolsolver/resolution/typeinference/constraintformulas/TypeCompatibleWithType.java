@@ -25,11 +25,10 @@ import static com.github.javaparser.symbolsolver.resolution.typeinference.TypeHe
 import static com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper.isProperType;
 
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.BoundSet;
 import com.github.javaparser.symbolsolver.resolution.typeinference.ConstraintFormula;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 
 /**
  * A type S is compatible in a loose invocation context with type T
@@ -53,76 +52,30 @@ public class TypeCompatibleWithType extends ConstraintFormula {
         //
         // 1. If S and T are proper types, the constraint reduces to true if S is compatible in a loose invocation
         // context with T (§5.3), and false otherwise.
-
         if (isProperType(s) && isProperType(t)) {
-            if (isCompatibleInALooseInvocationContext(s, t)) {
-                return ReductionResult.trueResult();
-            }
-            return ReductionResult.falseResult();
+            return ReductionResult.of(isCompatibleInALooseInvocationContext(typeSolver, s, t));
         }
 
         // 2. Otherwise, if S is a primitive type, let S' be the result of applying boxing conversion (§5.1.7) to S.
         // Then the constraint reduces to ‹S' → T›.
-
         if (s.isPrimitive()) {
-            ReflectionTypeSolver typeSolver = new ReflectionTypeSolver();
-            ResolvedType sFirst =
-                    new ReferenceTypeImpl(typeSolver.solveType(s.asPrimitive().getBoxTypeQName()));
-            return ReductionResult.oneConstraint(new TypeCompatibleWithType(typeSolver, sFirst, t));
+            return ReductionResult.oneConstraint(
+                    new TypeCompatibleWithType(typeSolver, TypeHelper.toBoxedType(s.asPrimitive(), typeSolver), t));
         }
 
         // 3. Otherwise, if T is a primitive type, let T' be the result of applying boxing conversion (§5.1.7) to T.
         // Then the constraint reduces to ‹S = T'›.
-
         if (t.isPrimitive()) {
-            ReflectionTypeSolver typeSolver = new ReflectionTypeSolver();
-            ResolvedType tFirst =
-                    new ReferenceTypeImpl(typeSolver.solveType(t.asPrimitive().getBoxTypeQName()));
-            return ReductionResult.oneConstraint(new TypeSameAsType(s, tFirst));
+            return ReductionResult.oneConstraint(
+                    new TypeSameAsType(typeSolver, s, TypeHelper.toBoxedType(t.asPrimitive(), typeSolver)));
         }
 
-        // The fourth and fifth cases are implicit uses of unchecked conversion (§5.1.9). These, along with any use of
-        // unchecked conversion in the first case, may result in compile-time unchecked warnings, and may influence a
-        // method's invocation type (§15.12.2.6).
-
-        // 4. Otherwise, if T is a parameterized type of the form G<T1, ..., Tn>, and there exists no type of the
-        //    form G<...> that is a supertype of S, but the raw type G is a supertype of S, then the constraint reduces
-        //    to true.
-
-        if (t.isReferenceType()
-                && t.asReferenceType().getTypeDeclaration().isPresent()
-                && !t.asReferenceType()
-                        .getTypeDeclaration()
-                        .get()
-                        .getTypeParameters()
-                        .isEmpty()) {
-            // FIXME I really cannot understand what the specification means...
-
-            // there exists a type of the form G<...> that is a supertype of S?
-            boolean condition1 = t.isAssignableBy(s);
-
-            // the raw type G is a supertype of S
-            ResolvedType G = t.asReferenceType().toRawType();
-            boolean condition2 = G.isAssignableBy(s);
-
-            if (!condition1 && condition2) {
-                return ReductionResult.trueResult();
-            }
-
-            // throw new UnsupportedOperationException();
-        }
-
-        // 5. Otherwise, if T is an array type of the form G<T1, ..., Tn>[]k, and there exists no type of the form
-        //    G<...>[]k that is a supertype of S, but the raw type G[]k is a supertype of S, then the constraint
-        //    reduces to true. (The notation []k indicates an array type of k dimensions.)
-
-        if (t.isArray()) {
-            throw new UnsupportedOperationException();
-        }
-
+        // The fourth and fifth cases are implicit uses of unchecked conversion (§5.1.9): where S is a subtype of the
+        // raw type G but not of a parameterization of G, and T is G<T1, ..., Tn> or an array of it, the constraint
+        // reduces to true. The reduction of ‹S <: T› gives true for a raw supertype.
+        //
         // 6. Otherwise, the constraint reduces to ‹S <: T›
-
-        return ReductionResult.empty().withConstraint(new TypeSubtypeOfType(typeSolver, s, t));
+        return ReductionResult.oneConstraint(new TypeSubtypeOfType(typeSolver, s, t));
     }
 
     @Override

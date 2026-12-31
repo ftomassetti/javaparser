@@ -21,11 +21,11 @@
 
 package com.github.javaparser.symbolsolver.resolution.typeinference.constraintformulas;
 
-import static com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper.isProperType;
-
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.BoundSet;
 import com.github.javaparser.symbolsolver.resolution.typeinference.ConstraintFormula;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 
 /**
  * A type argument S is contained by a type argument T
@@ -35,32 +35,37 @@ import com.github.javaparser.symbolsolver.resolution.typeinference.ConstraintFor
 public class TypeContainedByType extends ConstraintFormula {
     private ResolvedType S;
     private ResolvedType T;
+    private TypeSolver typeSolver;
+
+    public TypeContainedByType(TypeSolver typeSolver, ResolvedType S, ResolvedType T) {
+        this.typeSolver = typeSolver;
+        this.S = S;
+        this.T = T;
+    }
 
     @Override
     public ReductionResult reduce(BoundSet currentBoundSet) {
         // A constraint formula of the form ‹S <= T›, where S and T are type arguments (§4.5.1), is reduced as follows:
         //
         // - If T is a type:
-
-        if (isProperType(T) && !T.isWildcard()) {
-
+        if (!T.isWildcard()) {
             //   - If S is a type, the constraint reduces to ‹S = T›.
             //
             //   - If S is a wildcard, the constraint reduces to false.
-
-            throw new UnsupportedOperationException();
+            return S.isWildcard()
+                    ? ReductionResult.falseResult()
+                    : ReductionResult.oneConstraint(new TypeSameAsType(typeSolver, S, T));
         }
 
         // - If T is a wildcard of the form ?, the constraint reduces to true.
-
-        if (T.isWildcard() && !T.asWildcard().isBounded()) {
+        if (!T.asWildcard().isBounded()) {
             return ReductionResult.trueResult();
         }
 
+        ResolvedType boundOfT = T.asWildcard().getBoundedType();
+
         // - If T is a wildcard of the form ? extends T':
-
-        if (T.isWildcard() && T.asWildcard().isExtends()) {
-
+        if (T.asWildcard().isExtends()) {
             //   - If S is a type, the constraint reduces to ‹S <: T'›.
             //
             //   - If S is a wildcard of the form ?, the constraint reduces to ‹Object <: T'›.
@@ -68,24 +73,30 @@ public class TypeContainedByType extends ConstraintFormula {
             //   - If S is a wildcard of the form ? extends S', the constraint reduces to ‹S' <: T'›.
             //
             //   - If S is a wildcard of the form ? super S', the constraint reduces to ‹Object = T'›.
-
-            throw new UnsupportedOperationException();
+            if (!S.isWildcard()) {
+                return ReductionResult.oneConstraint(new TypeSubtypeOfType(typeSolver, S, boundOfT));
+            }
+            ResolvedType upperBoundOfS = TypeHelper.upperBoundOfWildcard(S.asWildcard(), typeSolver);
+            return ReductionResult.oneConstraint(
+                    S.asWildcard().isSuper()
+                            ? new TypeSameAsType(typeSolver, upperBoundOfS, boundOfT)
+                            : new TypeSubtypeOfType(typeSolver, upperBoundOfS, boundOfT));
         }
 
         // - If T is a wildcard of the form ? super T':
-
-        if (T.isWildcard() && T.asWildcard().isSuper()) {
-
-            //   - If S is a type, the constraint reduces to ‹T' <: S›.
-            //
-            //   - If S is a wildcard of the form ? super S', the constraint reduces to ‹T' <: S'›.
-            //
-            //   - Otherwise, the constraint reduces to false.
-
-            throw new UnsupportedOperationException();
+        //
+        //   - If S is a type, the constraint reduces to ‹T' <: S›.
+        //
+        //   - If S is a wildcard of the form ? super S', the constraint reduces to ‹T' <: S'›.
+        //
+        //   - Otherwise, the constraint reduces to false.
+        if (!S.isWildcard()) {
+            return ReductionResult.oneConstraint(new TypeSubtypeOfType(typeSolver, boundOfT, S));
         }
-
-        throw new UnsupportedOperationException();
+        return S.asWildcard().isSuper()
+                ? ReductionResult.oneConstraint(new TypeSubtypeOfType(
+                        typeSolver, boundOfT, S.asWildcard().getBoundedType()))
+                : ReductionResult.falseResult();
     }
 
     @Override
