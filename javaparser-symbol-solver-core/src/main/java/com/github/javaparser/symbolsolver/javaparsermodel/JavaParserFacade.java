@@ -45,6 +45,7 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.resolution.types.ResolvedWildcard;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.LambdaExprContext;
@@ -73,6 +74,7 @@ public class JavaParserFacade {
     private static final Map<TypeSolver, JavaParserFacade> instances = new WeakHashMap<>();
 
     private static final String JAVA_LANG_STRING = String.class.getCanonicalName();
+    private static final String GET_CLASS = "getClass";
 
     /**
      * Note that the addition of the modifier {@code synchronized} is specific and directly in response to issue #2668.
@@ -1079,7 +1081,30 @@ public class JavaParserFacade {
                     + " (line: " + call.getRange().map(r -> "" + r.begin.line).orElse("??") + ") " + context
                     + ". Parameter types: " + params);
         }
-        return methodUsage.get();
+        return isGetClass(methodUsage.get().getDeclaration())
+                ? methodUsage.get().replaceReturnType(typeOfGetClass(call))
+                : methodUsage.get();
+    }
+
+    private static boolean isGetClass(ResolvedMethodDeclaration method) {
+        return GET_CLASS.equals(method.getName())
+                && method.getNumberOfParams() == 0
+                && method.declaringType().isJavaLangObject();
+    }
+
+    /**
+     * The type of a call to {@code getClass()} is {@code Class<? extends |T|>}, where {@code |T|} is the erasure of
+     * the type of the receiver (JLS §4.3.2).
+     */
+    private ResolvedType typeOfGetClass(MethodCallExpr call) {
+        ResolvedType receiver =
+                call.getScope().isPresent() ? getType(call.getScope().get()) : getTypeOfThisIn(call);
+        ResolvedType erasure = receiver.isArray()
+                ? receiver.erasure()
+                : findReceiverTypes(receiver).iterator().next().erasure();
+        return new ReferenceTypeImpl(
+                typeSolver.solveType(Class.class.getCanonicalName()),
+                Collections.singletonList(ResolvedWildcard.extendsBound(erasure)));
     }
 
     public ResolvedReferenceTypeDeclaration getTypeDeclaration(Node node) {

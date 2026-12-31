@@ -236,9 +236,14 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(ClassExpr node, Boolean solveLambdas) {
-        // This implementation does not regard the actual type argument of the ClassExpr.
-        ResolvedType jssType = facade.convertToUsage(node.getType());
-        return new ReferenceTypeImpl(typeSolver.solveType(Class.class.getCanonicalName()), ImmutableList.of(jssType));
+        // JLS 15.8.2: the type argument is the type itself, boxed if it is primitive, and Void for void.class
+        ResolvedType type = facade.convertToUsage(node.getType());
+        if (type.isPrimitive()) {
+            type = TypeHelper.toBoxedType(type.asPrimitive(), typeSolver);
+        } else if (type.isVoid()) {
+            type = new ReferenceTypeImpl(typeSolver.solveType(Void.class.getCanonicalName()));
+        }
+        return new ReferenceTypeImpl(typeSolver.solveType(Class.class.getCanonicalName()), ImmutableList.of(type));
     }
 
     /*
