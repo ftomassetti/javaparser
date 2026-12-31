@@ -315,9 +315,18 @@ class ConditionalExprTest extends AbstractResolutionTest {
 
     @Test
     void theLeastUpperBoundOfAWildcardIsTheOneOfItsBound() {
-        // the conditional is the body of a lambda, where it has no target type yet
+        // the conditional has no target type
         assertEquals(
                 "T",
+                typeOfConditional("import java.util.*; class A {"
+                        + " <T> void m(boolean b, List<? extends T> list, T t) {"
+                        + " var v = b ? list.get(0) : t; } }"));
+    }
+
+    @Test
+    void aReferenceConditionalThatALambdaReturnsHasTheReturnTypeOfTheLambda() {
+        assertEquals(
+                "java.lang.Object",
                 typeOfConditional("import java.util.*; import java.util.function.*; class A {"
                         + " <T> void m(boolean b, List<? extends T> list, T t) {"
                         + " Supplier<Object> s = () -> b ? list.get(0) : t; } }"));
