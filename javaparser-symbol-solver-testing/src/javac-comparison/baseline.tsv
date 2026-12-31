@@ -92,9 +92,8 @@ guava	TYPE	ArrayType	wrong	6
 guava	TYPE	AssignExpr	ok	4098
 guava	TYPE	AssignExpr	unsolved	8
 guava	TYPE	BinaryExpr	exception	7
-guava	TYPE	BinaryExpr	ok	9117
+guava	TYPE	BinaryExpr	ok	9118
 guava	TYPE	BinaryExpr	unsolved	4
-guava	TYPE	BinaryExpr	wrong	1
 guava	TYPE	BooleanLiteralExpr	ok	1717
 guava	TYPE	CastExpr	ok	1411
 guava	TYPE	CastExpr	unsolved	1
