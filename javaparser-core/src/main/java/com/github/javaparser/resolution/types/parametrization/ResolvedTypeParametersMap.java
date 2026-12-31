@@ -21,9 +21,12 @@
 package com.github.javaparser.resolution.types.parametrization;
 
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
+import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
+import com.github.javaparser.resolution.types.ResolvedWildcard;
 import java.util.*;
+import java.util.function.UnaryOperator;
 
 /**
  * A map of values associated to TypeParameters.
@@ -130,11 +133,36 @@ public class ResolvedTypeParametersMap {
         return nameToValue.isEmpty();
     }
 
+    /**
+     * Replaces the type parameters of this map all at once: on a {@code Pair<B, A>}, a {@code Map<A, B>} becomes a
+     * {@code Map<B, A>}.
+     */
     public ResolvedType replaceAll(ResolvedType type) {
-        Map<ResolvedTypeParameterDeclaration, ResolvedType> inferredTypes = new LinkedHashMap<>();
-        for (ResolvedTypeParameterDeclaration typeParameterDeclaration : this.nameToDeclaration.values()) {
-            type = type.replaceTypeVariables(
-                    typeParameterDeclaration, getValue(typeParameterDeclaration), inferredTypes);
+        return replaceTypeVariables(type, typeVariable -> getValueBySignature(
+                        typeVariable.asTypeParameter().getQualifiedName())
+                .orElse(typeVariable));
+    }
+
+    /**
+     * Replaces every type variable in the given type by its value. The values are not looked into: they can mention
+     * the type variables that are being replaced.
+     */
+    static ResolvedType replaceTypeVariables(ResolvedType type, UnaryOperator<ResolvedType> valueOfTypeVariable) {
+        if (type.isTypeVariable()) {
+            return valueOfTypeVariable.apply(type);
+        }
+        if (type.isArray()) {
+            return new ResolvedArrayType(
+                    replaceTypeVariables(type.asArrayType().getComponentType(), valueOfTypeVariable));
+        }
+        if (type.isWildcard() && type.asWildcard().isBounded()) {
+            ResolvedWildcard wildcard = type.asWildcard();
+            ResolvedType bound = replaceTypeVariables(wildcard.getBoundedType(), valueOfTypeVariable);
+            return wildcard.isExtends() ? ResolvedWildcard.extendsBound(bound) : ResolvedWildcard.superBound(bound);
+        }
+        if (type.isReferenceType()) {
+            return type.asReferenceType()
+                    .transformTypeParameters(argument -> replaceTypeVariables(argument, valueOfTypeVariable));
         }
         return type;
     }
