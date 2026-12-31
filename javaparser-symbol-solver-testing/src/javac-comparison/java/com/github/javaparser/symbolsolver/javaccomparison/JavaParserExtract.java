@@ -37,10 +37,10 @@ import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.types.*;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
-import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -61,7 +61,9 @@ public class JavaParserExtract {
         JavaParserFacade.clearInstances();
         ParserConfiguration cfg = new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21);
         CombinedTypeSolver ts = new CombinedTypeSolver();
-        ts.add(new ReflectionTypeSolver());
+        // every class of the JDK, as for javac: ReflectionTypeSolver gives only the packages java and javax, and
+        // not, for instance, sun.misc.Unsafe
+        ts.add(new ClassLoaderTypeSolver(ClassLoader.getPlatformClassLoader()));
         for (Path root : roots) {
             ts.add(new JavaParserTypeSolver(root, cfg));
         }
