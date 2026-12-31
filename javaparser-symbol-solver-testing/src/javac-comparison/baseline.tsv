@@ -72,11 +72,11 @@ guava	CALL	MethodReferenceExpr	n/a	3
 guava	CALL	MethodReferenceExpr	ok	92
 guava	CALL	MethodReferenceExpr	unsolved	53
 guava	CALL	MethodReferenceExpr	wrong	3
-guava	CALL	ObjectCreationExpr	exception	8
+guava	CALL	ObjectCreationExpr	exception	6
 guava	CALL	ObjectCreationExpr	n/a	355
-guava	CALL	ObjectCreationExpr	ok	2798
+guava	CALL	ObjectCreationExpr	ok	2844
 guava	CALL	ObjectCreationExpr	unsolved	2
-guava	CALL	ObjectCreationExpr	wrong	47
+guava	CALL	ObjectCreationExpr	wrong	3
 guava	NAME	FieldAccessExpr	n/a	40
 guava	NAME	FieldAccessExpr	ok	4450
 guava	NAME	FieldAccessExpr	unsolved	59

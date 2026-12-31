@@ -45,6 +45,7 @@ import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedLambdaConstraintType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.javaparsermodel.AccessControl;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
 import java.util.*;
@@ -144,7 +145,9 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
 
         for (ResolvedReferenceTypeDeclaration rrtd : findTypeDeclarations(Optional.of(wrappedNode.getScope()))) {
             SymbolReference<ResolvedConstructorDeclaration> resAttempt = ConstructorResolutionLogic.findMostApplicable(
-                    rrtd.getConstructors(), boundArgumentsTypes, typeSolver);
+                    AccessControl.accessibleConstructors(rrtd.getConstructors(), wrappedNode),
+                    boundArgumentsTypes,
+                    typeSolver);
             if (resAttempt.isSolved()) {
                 return resAttempt;
             }
