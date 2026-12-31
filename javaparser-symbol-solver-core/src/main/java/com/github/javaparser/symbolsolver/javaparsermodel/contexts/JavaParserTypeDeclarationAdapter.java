@@ -36,9 +36,9 @@ import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
-import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
 import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
+import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
@@ -46,6 +46,7 @@ import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParse
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserInterfaceDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypeParameter;
 import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
+import com.github.javaparser.symbolsolver.resolution.typeinference.MethodChoice;
 import java.util.List;
 
 /**
@@ -269,8 +270,15 @@ public class JavaParserTypeDeclarationAdapter {
 
     public SymbolReference<ResolvedConstructorDeclaration> solveConstructor(List<ResolvedType> argumentsTypes) {
         if (typeDeclaration instanceof ResolvedClassDeclaration) {
-            return ConstructorResolutionLogic.findMostApplicable(
-                    typeDeclaration.getConstructors(), argumentsTypes, typeSolver);
+            // from inside the class its type parameters are types: none is inferred
+            return new MethodChoice(typeSolver)
+                    .ofConstructor(
+                            argumentsTypes,
+                            ReferenceTypeImpl.undeterminedParameters(typeDeclaration),
+                            false,
+                            typeDeclaration.getConstructors())
+                    .map(SymbolReference::solved)
+                    .orElseGet(SymbolReference::unsolved);
         }
         return SymbolReference.unsolved();
     }

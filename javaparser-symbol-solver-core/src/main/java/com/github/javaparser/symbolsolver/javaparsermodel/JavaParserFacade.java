@@ -29,18 +29,14 @@ import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
-import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
-import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
-import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
-import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
@@ -50,7 +46,6 @@ import com.github.javaparser.resolution.types.ResolvedVoidType;
 import com.github.javaparser.resolution.types.ResolvedWildcard;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
-import com.github.javaparser.symbolsolver.javaparsermodel.contexts.LambdaExprContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.MethodCallExprContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.MethodReferenceExprContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
@@ -182,43 +177,38 @@ public class JavaParserFacade {
                     "Expected to be a class -- cannot call this() or super() within an interface.");
         }
 
-        ResolvedTypeDeclaration typeDecl = null;
-        if (explicitConstructorInvocationStmt.isThis()) {
-            // this()
-            typeDecl = resolvedClassNode.asReferenceType();
-        } else {
-            // super()
-            Optional<ResolvedReferenceType> superClass =
-                    resolvedClassNode.asClass().getSuperClass();
-            if (superClass.isPresent() && superClass.get().getTypeDeclaration().isPresent()) {
-                typeDecl = superClass.get().getTypeDeclaration().get();
-            }
-        }
-        if (typeDecl == null) {
+        Optional<ResolvedReferenceType> superClass = superClassInvokedBy(explicitConstructorInvocationStmt);
+        Optional<ResolvedReferenceTypeDeclaration> typeDecl = explicitConstructorInvocationStmt.isThis()
+                ? Optional.of(resolvedClassNode)
+                : superClass.flatMap(ResolvedReferenceType::getTypeDeclaration);
+        if (!typeDecl.isPresent()) {
             return unsolved();
         }
+        return new MethodChoice(typeSolver)
+                .ofConstructor(
+                        explicitConstructorInvocationStmt,
+                        superClass,
+                        AccessControl.accessibleConstructors(
+                                typeDecl.get().getConstructors(), explicitConstructorInvocationStmt))
+                .map(SymbolReference::solved)
+                .orElseGet(SymbolReference::unsolved);
+    }
 
-        // Solve each of the arguments being passed into this constructor invocation.
-        List<ResolvedType> argumentTypes = new LinkedList<>();
-        List<LambdaArgumentTypePlaceholder> placeholders = new LinkedList<>();
-        solveArguments(
-                explicitConstructorInvocationStmt,
-                explicitConstructorInvocationStmt.getArguments(),
-                solveLambdas,
-                argumentTypes,
-                placeholders);
-
-        // Determine which constructor is referred to, and return it.
-        SymbolReference<ResolvedConstructorDeclaration> res = ConstructorResolutionLogic.findMostApplicable(
-                AccessControl.accessibleConstructors(
-                        ((ResolvedClassDeclaration) typeDecl).getConstructors(), explicitConstructorInvocationStmt),
-                argumentTypes,
-                typeSolver);
-        for (LambdaArgumentTypePlaceholder placeholder : placeholders) {
-            placeholder.setMethod(res);
+    /**
+     * The superclass whose constructor {@code super(...)} invokes, as the class extends it: with its type
+     * arguments.
+     *
+     * @return empty for {@code this(...)}, which invokes a constructor of the class itself
+     */
+    public Optional<ResolvedReferenceType> superClassInvokedBy(ExplicitConstructorInvocationStmt invocation) {
+        if (invocation.isThis()) {
+            return Optional.empty();
         }
-
-        return res;
+        return invocation
+                .findAncestor(ClassOrInterfaceDeclaration.class)
+                .map(ClassOrInterfaceDeclaration::resolve)
+                .filter(ResolvedReferenceTypeDeclaration::isClass)
+                .flatMap(declaration -> declaration.asClass().getSuperClass());
     }
 
     public SymbolReference<ResolvedTypeDeclaration> solve(ThisExpr node) {
@@ -244,137 +234,34 @@ public class JavaParserFacade {
     }
 
     /**
-     * Given a constructor call find out to which constructor declaration it corresponds.
+     * The constructor that the instance creation invokes: it is chosen among the accessible constructors of the
+     * class as in JLS §15.9.3 ({@link MethodChoice}).
+     *
+     * @param solveLambdas not used: the bodies of the lambdas do not take part in the choice
      */
     public SymbolReference<ResolvedConstructorDeclaration> solve(
             ObjectCreationExpr objectCreationExpr, boolean solveLambdas) {
-        List<ResolvedType> argumentTypes = new LinkedList<>();
-        List<LambdaArgumentTypePlaceholder> placeholders = new LinkedList<>();
-
-        solveArguments(
-                objectCreationExpr, objectCreationExpr.getArguments(), solveLambdas, argumentTypes, placeholders);
-
-        ResolvedReferenceTypeDeclaration typeDecl = null;
-        if (objectCreationExpr.getAnonymousClassBody().isPresent()) {
-            typeDecl = new JavaParserAnonymousClassDeclaration(objectCreationExpr, typeSolver);
-        } else {
-            ResolvedType classDecl =
-                    JavaParserFacade.get(typeSolver).convert(objectCreationExpr.getType(), objectCreationExpr);
-            if (classDecl.isReferenceType()
-                    && classDecl.asReferenceType().getTypeDeclaration().isPresent()) {
-                typeDecl = classDecl.asReferenceType().getTypeDeclaration().get();
-            }
-        }
-        if (typeDecl == null) {
+        ResolvedType created = convert(objectCreationExpr.getType(), objectCreationExpr);
+        if (!created.isReferenceType()) {
             return unsolved();
         }
-        SymbolReference<ResolvedConstructorDeclaration> res = ConstructorResolutionLogic.findMostApplicable(
-                AccessControl.accessibleConstructors(typeDecl.getConstructors(), objectCreationExpr),
-                argumentTypes,
-                typeSolver);
-        for (LambdaArgumentTypePlaceholder placeholder : placeholders) {
-            placeholder.setMethod(res);
+        // an anonymous class has the constructors of its superclass (JLS §15.9.5.1)
+        Optional<ResolvedReferenceTypeDeclaration> typeDecl =
+                objectCreationExpr.getAnonymousClassBody().isPresent()
+                        ? Optional.of(new JavaParserAnonymousClassDeclaration(objectCreationExpr, typeSolver))
+                        : created.asReferenceType().getTypeDeclaration();
+        if (!typeDecl.isPresent()) {
+            return unsolved();
         }
-        return res;
+        return new MethodChoice(typeSolver)
+                .ofConstructor(
+                        objectCreationExpr,
+                        created.asReferenceType(),
+                        AccessControl.accessibleConstructors(typeDecl.get().getConstructors(), objectCreationExpr))
+                .map(SymbolReference::solved)
+                .orElseGet(SymbolReference::unsolved);
     }
 
-    private void solveArguments(
-            Node node,
-            NodeList<Expression> args,
-            boolean solveLambdas,
-            List<ResolvedType> argumentTypes,
-            List<LambdaArgumentTypePlaceholder> placeholders) {
-        int i = 0;
-        for (Expression parameterValue : args) {
-            while (parameterValue instanceof EnclosedExpr) {
-                parameterValue = ((EnclosedExpr) parameterValue).getInner();
-            }
-            // In order to resolve a call with a lambda expr as an argument, the functional interface implemented
-            // by that lambda must be determined. This is done by collecting the candidate functional methods in
-            // scope and then excluding non-applicable methods if any of the following hold:
-            //   1. The lambda and the candidate method do not have the same number of arguments/parameters
-            //   2. The lambda has an explicit empty/void return statement `return;` in the body block, but the
-            //      candidate method has a non-void return type.
-            //   3. The lambda has an explicit non-void return statement, e.g. `return x;`, but the candidate
-            //      method has a void return type.
-            // For JavaParser to be able to perform the same filtering, we need to keep track of the number of
-            // arguments to the lambda, as well as whether there is an explicit void/non-void return statement,
-            // so this information is added to the `LambdaArgumentTypePlaceholder` in the block below.
-            // If several candidates are left, those that cannot return what the lambda returns are excluded too.
-            if (parameterValue.isLambdaExpr()) {
-                LambdaExpr lambdaExpr = parameterValue.asLambdaExpr();
-                Optional<Boolean> bodyBlockHasExplicitNonVoidReturn;
-                if (!lambdaExpr.getBody().isBlockStmt()) {
-                    bodyBlockHasExplicitNonVoidReturn = Optional.empty();
-                } else {
-                    Optional<ReturnStmt> explicitReturn =
-                            lambdaExpr.getReturnStatements().stream().findFirst();
-                    if (explicitReturn.isPresent()) {
-                        bodyBlockHasExplicitNonVoidReturn =
-                                Optional.of(explicitReturn.get().getExpression().isPresent());
-                    } else {
-                        bodyBlockHasExplicitNonVoidReturn = Optional.of(false);
-                    }
-                }
-                LambdaArgumentTypePlaceholder placeholder = new LambdaArgumentTypePlaceholder(
-                        i,
-                        lambdaExpr.getParameters().size(),
-                        bodyBlockHasExplicitNonVoidReturn,
-                        () -> calculateLambdaResultTypes(lambdaExpr));
-                argumentTypes.add(placeholder);
-                placeholders.add(placeholder);
-            } else if (parameterValue.isMethodReferenceExpr()) {
-                LambdaArgumentTypePlaceholder placeholder = new LambdaArgumentTypePlaceholder(i);
-                argumentTypes.add(placeholder);
-                placeholders.add(placeholder);
-            } else {
-                try {
-                    argumentTypes.add(JavaParserFacade.get(typeSolver).getType(parameterValue, solveLambdas));
-                } catch (Exception e) {
-                    throw failureHandler.handle(
-                            e,
-                            String.format(
-                                    "Unable to calculate the type of a parameter of a method call. Method call: %s, Parameter: %s",
-                                    node, parameterValue));
-                }
-            }
-            i++;
-        }
-    }
-
-    /**
-     * Calculates the types of the result expressions of a lambda (JLS 15.27.2) passed to a method that is not known
-     * yet. A type that cannot be calculated is left out.
-     */
-    private List<ResolvedType> calculateLambdaResultTypes(LambdaExpr lambdaExpr) {
-        // The types of implicitly typed parameters depend on the method being called, so such a lambda says nothing
-        // about it (JLS 15.12.2.2)
-        if (lambdaExpr.getParameters().stream().anyMatch(LambdaExprContext::isImplicitlyTyped)) {
-            return Collections.emptyList();
-        }
-        List<Expression> resultExpressions = lambdaExpr
-                .getExpressionBody()
-                .map(Collections::singletonList)
-                .orElseGet(() -> lambdaExpr.getReturnStatements().stream()
-                        .map(ReturnStmt::getExpression)
-                        .filter(Optional::isPresent)
-                        .map(Optional::get)
-                        .collect(Collectors.toList()));
-        List<ResolvedType> resultTypes = new ArrayList<>();
-        for (Expression resultExpression : resultExpressions) {
-            try {
-                resultTypes.add(getType(resultExpression));
-            } catch (Exception e) {
-                // Nothing is known about this result, the other ones can still exclude a candidate
-                Log.trace("Type of the lambda result %s not calculated: %s", () -> resultExpression, () -> e);
-            }
-        }
-        return resultTypes;
-    }
-
-    /**
-     * Given a method call find out to which method declaration it corresponds.
-     */
     /**
      * The method that the call invokes: it is chosen among the member methods with the name of the call, as in
      * JLS §15.12.2 ({@link MethodChoice}).
@@ -699,12 +586,21 @@ public class JavaParserFacade {
         return type;
     }
 
-    /** The member methods of the type to search of a method reference that have its name (JLS §15.13.1). */
+    /**
+     * The accessible member methods of the type to search of a method reference that have its name
+     * (JLS §15.13.1).
+     */
     public List<ResolvedMethodDeclaration> memberMethodsOf(MethodReferenceExpr methodReferenceExpr) {
+        return memberMethodUsagesOf(methodReferenceExpr).stream()
+                .map(MethodUsage::getDeclaration)
+                .collect(Collectors.toList());
+    }
+
+    private List<MethodUsage> memberMethodUsagesOf(MethodReferenceExpr methodReferenceExpr) {
         String name = methodReferenceExpr.getIdentifier();
         return getMethodsOfScopeType(getTypeToSearch(methodReferenceExpr)).stream()
                 .filter(method -> method.getName().equals(name))
-                .map(MethodUsage::getDeclaration)
+                .filter(method -> AccessControl.isAccessible(method.getDeclaration(), methodReferenceExpr))
                 .collect(Collectors.toList());
     }
 
@@ -743,9 +639,7 @@ public class JavaParserFacade {
     public Optional<MethodUsage> findMethodUsage(
             MethodReferenceExpr methodReferenceExpr, List<ResolvedType> paramTypes) {
         ResolvedType typeToSearch = getTypeToSearch(methodReferenceExpr);
-        String name = methodReferenceExpr.getIdentifier();
-        Map<Boolean, List<MethodUsage>> candidatesByStatic = getMethodsOfScopeType(typeToSearch).stream()
-                .filter(method -> method.getName().equals(name))
+        Map<Boolean, List<MethodUsage>> candidatesByStatic = memberMethodUsagesOf(methodReferenceExpr).stream()
                 .collect(Collectors.partitioningBy(
                         method -> method.getDeclaration().isStatic()));
         List<MethodUsage> staticMethods = candidatesByStatic.get(true);

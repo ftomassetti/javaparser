@@ -36,6 +36,7 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
+import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.stmt.SwitchEntry;
@@ -864,6 +865,9 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         return solveLambdas ? new TypeInference(typeSolver).groundTargetType(node, target) : target;
     }
 
+    /** What is not found when this(...) or super(...) has no applicable constructor. */
+    private static final String CONSTRUCTOR = "constructor";
+
     private ResolvedType targetTypeOfFunctionalExpression(Expression node, boolean solveLambdas) {
         Node parentNode = demandParentNode(node, IS_NOT_ENCLOSED_EXPR);
         if (parentNode instanceof MethodCallExpr) {
@@ -898,7 +902,24 @@ public class TypeExtractor extends DefaultVisitorAdapter {
                 throw new UnsolvedSymbolException(
                         parentNode.toString(), creation.getType().getName().getId());
             }
-            return typeOfParameterReceiving(constructor.getCorrespondingDeclaration(), position);
+            ResolvedType declared = typeOfParameterReceiving(constructor.getCorrespondingDeclaration(), position);
+            ResolvedType created = facade.convertToUsage(creation.getType());
+            boolean givesTypeArguments =
+                    created.isReferenceType() && !creation.getType().isUsingDiamondOperator();
+            return givesTypeArguments ? TargetType.asMemberOf(declared, created.asReferenceType()) : declared;
+        }
+        if (parentNode instanceof ExplicitConstructorInvocationStmt) {
+            ExplicitConstructorInvocationStmt invocation = (ExplicitConstructorInvocationStmt) parentNode;
+            SymbolReference<ResolvedConstructorDeclaration> constructor = facade.solve(invocation);
+            if (!constructor.isSolved()) {
+                throw new UnsolvedSymbolException(parentNode.toString(), CONSTRUCTOR);
+            }
+            ResolvedType declared = typeOfParameterReceiving(
+                    constructor.getCorrespondingDeclaration(),
+                    invocation.getArgumentPosition(node, EXCLUDE_ENCLOSED_EXPR));
+            return facade.superClassInvokedBy(invocation)
+                    .map(superClass -> TargetType.asMemberOf(declared, superClass))
+                    .orElse(declared);
         }
         if (parentNode instanceof VariableDeclarator) {
             return facade.convertToUsage(((VariableDeclarator) parentNode).getType());
