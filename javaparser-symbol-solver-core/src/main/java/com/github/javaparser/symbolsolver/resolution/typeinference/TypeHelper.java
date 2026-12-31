@@ -29,6 +29,7 @@ import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclar
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
+import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
@@ -66,13 +67,21 @@ public class TypeHelper {
         return found[0];
     }
 
+    /** The type that a lazy type stands for: the reduction of the constraints looks at the classes of the types. */
+    private static ResolvedType concrete(ResolvedType type) {
+        return type instanceof LazyType ? ((LazyType) type).getType() : type;
+    }
+
     /**
      * Rebuilds a type, replacing the type variables and the inference variables it mentions by what the function
      * gives for them. The function returns the variable itself to leave it as it is.
      */
     public static ResolvedType replaceVariables(ResolvedType type, UnaryOperator<ResolvedType> replacement) {
+        if (type instanceof LazyType) {
+            return replaceVariables(((LazyType) type).getType(), replacement);
+        }
         if (type.isInferenceVariable() || type.isTypeVariable()) {
-            return replacement.apply(type);
+            return concrete(replacement.apply(type));
         }
         if (type.isArray()) {
             return new ResolvedArrayType(replaceVariables(type.asArrayType().getComponentType(), replacement));
@@ -150,8 +159,19 @@ public class TypeHelper {
      * {@link ResolvedType#isAssignableBy(ResolvedType)}.
      */
     public static boolean isSubtype(ResolvedType s, ResolvedType t) {
+        if (s instanceof LazyType || t instanceof LazyType) {
+            return isSubtype(concrete(s), concrete(t));
+        }
         if (s.isNull() || s.equals(t)) {
             return true;
+        }
+        boolean areArraysOfReferences = s.isArray()
+                && t.isArray()
+                && !s.asArrayType().getComponentType().isPrimitive()
+                && !t.asArrayType().getComponentType().isPrimitive();
+        if (areArraysOfReferences) {
+            // S[] is a subtype of T[] when S is a subtype of T (JLS §4.10.3)
+            return isSubtype(s.asArrayType().getComponentType(), t.asArrayType().getComponentType());
         }
         if (t instanceof ResolvedIntersectionType) {
             return ((ResolvedIntersectionType) t).getElements().stream().allMatch(element -> isSubtype(s, element));
@@ -174,7 +194,70 @@ public class TypeHelper {
         if (t.isTypeVariable()) {
             return false;
         }
+        boolean isParameterized = t.isReferenceType()
+                && !t.asReferenceType().typeParametersValues().isEmpty()
+                && !t.asReferenceType().isRawType();
+        Optional<ResolvedReferenceType> supertypeOfS =
+                isParameterized ? findSupertype(s, t.asReferenceType().getQualifiedName()) : Optional.empty();
+        if (supertypeOfS.isPresent() && !supertypeOfS.get().isRawType()) {
+            // by the type arguments, with the bounds of the type variables: Class<T> is a subtype of
+            // Class<? extends B> when T extends B
+            List<ResolvedType> As = t.asReferenceType().typeParametersValues();
+            List<ResolvedType> Bs = supertypeOfS.get().typeParametersValues();
+            List<ResolvedTypeParameterDeclaration> typeParameters = supertypeOfS
+                    .get()
+                    .getTypeDeclaration()
+                    .map(ResolvedReferenceTypeDeclaration::getTypeParameters)
+                    .orElse(Collections.emptyList());
+            for (int i = 0; i < As.size() && i < Bs.size(); i++) {
+                Optional<ResolvedTypeParameterDeclaration> typeParameter =
+                        i < typeParameters.size() ? Optional.of(typeParameters.get(i)) : Optional.empty();
+                if (!isContainedBy(Bs.get(i), As.get(i), typeParameter)) {
+                    return false;
+                }
+            }
+            return true;
+        }
         return t.isAssignableBy(s);
+    }
+
+    /**
+     * Whether the type argument S is contained by the type argument T, both proper (JLS §4.5.1).
+     *
+     * @param typeParameter the type parameter they are arguments of: an unbounded wildcard stands for the types
+     *     within the bound of the type parameter, as for javac
+     */
+    private static boolean isContainedBy(
+            ResolvedType s, ResolvedType t, Optional<ResolvedTypeParameterDeclaration> typeParameter) {
+        if (s instanceof LazyType || t instanceof LazyType) {
+            return isContainedBy(concrete(s), concrete(t), typeParameter);
+        }
+        if (!t.isWildcard()) {
+            return !s.isWildcard() && (s.equals(t) || (isSubtype(s, t) && isSubtype(t, s)));
+        }
+        ResolvedWildcard wildcardT = t.asWildcard();
+        if (!wildcardT.isBounded()) {
+            return true;
+        }
+        ResolvedType boundOfT = wildcardT.getBoundedType();
+        if (!s.isWildcard()) {
+            return wildcardT.isExtends() ? isSubtype(s, boundOfT) : isSubtype(boundOfT, s);
+        }
+        ResolvedWildcard wildcardS = s.asWildcard();
+        if (!wildcardS.isBounded()) {
+            return wildcardT.isExtends()
+                    && ((boundOfT.isReferenceType()
+                                    && boundOfT.asReferenceType().isJavaLangObject())
+                            || typeParameter
+                                    .filter(parameter -> parameter.getBounds().stream()
+                                            .anyMatch(bound ->
+                                                    isSubtype(bound.getType().erasure(), boundOfT)))
+                                    .isPresent());
+        }
+        if (wildcardT.isExtends()) {
+            return wildcardS.isExtends() && isSubtype(wildcardS.getBoundedType(), boundOfT);
+        }
+        return wildcardS.isSuper() && isSubtype(boundOfT, wildcardS.getBoundedType());
     }
 
     /**

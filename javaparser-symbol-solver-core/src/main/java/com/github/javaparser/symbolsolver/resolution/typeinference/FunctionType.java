@@ -26,6 +26,7 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /**
@@ -48,12 +49,14 @@ public class FunctionType {
             return Optional.empty();
         }
         ResolvedReferenceType functionalInterface = type.asReferenceType();
+        // the function type of a raw type is the erasure of the function type of the generic interface (§9.9)
+        UnaryOperator<ResolvedType> asMember = functionalInterface.isRawType()
+                ? ResolvedType::erasure
+                : functionalInterface::useThisTypeParametersOnTheGivenType;
         return FunctionalInterfaceLogic.getFunctionalMethod(type)
                 .map(method -> new FunctionType(
-                        method.getParamTypes().stream()
-                                .map(functionalInterface::useThisTypeParametersOnTheGivenType)
-                                .collect(Collectors.toList()),
-                        functionalInterface.useThisTypeParametersOnTheGivenType(method.returnType())));
+                        method.getParamTypes().stream().map(asMember).collect(Collectors.toList()),
+                        asMember.apply(method.returnType())));
     }
 
     public List<ResolvedType> getParameterTypes() {

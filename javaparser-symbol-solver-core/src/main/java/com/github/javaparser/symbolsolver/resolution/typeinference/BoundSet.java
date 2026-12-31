@@ -142,11 +142,12 @@ public class BoundSet {
             }
             List<ConstraintFormula> implied = new LinkedList<>();
             int end = all.size();
+            InstantiationSet instantiations = instantiationsIn(all);
             for (int i = firstNewBound; i < end; i++) {
                 for (int j = 0; j < end; j++) {
                     if (j < firstNewBound || i < j) {
-                        implied.addAll(constraintsImpliedBy(all.get(i), all.get(j), typeSolver));
-                        implied.addAll(constraintsImpliedBy(all.get(j), all.get(i), typeSolver));
+                        implied.addAll(constraintsImpliedBy(all.get(i), all.get(j), instantiations, typeSolver));
+                        implied.addAll(constraintsImpliedBy(all.get(j), all.get(i), instantiations, typeSolver));
                     }
                 }
             }
@@ -201,8 +202,31 @@ public class BoundSet {
         return statements;
     }
 
-    /** The constraint formulas implied by a pair of bounds, taken in this order (JLS §18.3.1). */
-    private static List<ConstraintFormula> constraintsImpliedBy(Bound first, Bound second, TypeSolver typeSolver) {
+    /** The instantiations α = U, with U a proper type, that the bounds contain: the first one of each variable. */
+    private static InstantiationSet instantiationsIn(List<Bound> bounds) {
+        InstantiationSet instantiations = InstantiationSet.empty();
+        Set<InferenceVariable> instantiated = new HashSet<>();
+        for (Bound bound : bounds) {
+            for (Statement statement : statementsOf(bound)) {
+                boolean isInstantiation = statement.relation == Relation.SAME && isProperType(statement.type);
+                if (isInstantiation && instantiated.add(statement.variable)) {
+                    instantiations =
+                            instantiations.withInstantiation(new Instantiation(statement.variable, statement.type));
+                }
+            }
+        }
+        return instantiations;
+    }
+
+    /**
+     * The constraint formulas implied by a pair of bounds, taken in this order (JLS §18.3.1).
+     *
+     * @param instantiations the instantiations that the bounds contain. A bound that mentions α, with α = U, implies
+     *     the bound where all the instantiated variables are replaced, and not only α: replacing them one at a time
+     *     gives the same bounds in the end, after a number of intermediate ones that doubles with each variable.
+     */
+    private static List<ConstraintFormula> constraintsImpliedBy(
+            Bound first, Bound second, InstantiationSet instantiations, TypeSolver typeSolver) {
         List<ConstraintFormula> implied = new LinkedList<>();
         for (Statement a : statementsOf(first)) {
             for (Statement b : statementsOf(second)) {
@@ -214,7 +238,7 @@ public class BoundSet {
             // α = U and S <: T imply ‹S[α:=U] <: T[α:=U]›
             if (a.relation == Relation.SAME && isProperType(a.type)) {
                 Instantiation instantiation = new Instantiation(a.variable, a.type);
-                InstantiationSet substitution = InstantiationSet.empty().withInstantiation(instantiation);
+                InstantiationSet substitution = instantiations;
                 if (second instanceof SameAsBound && !second.equals(first)) {
                     SameAsBound sameAs = (SameAsBound) second;
                     if (sameAs.usedInferenceVariables().contains(a.variable)
