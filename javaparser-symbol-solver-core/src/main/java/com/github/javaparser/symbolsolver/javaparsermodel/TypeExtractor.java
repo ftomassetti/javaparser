@@ -529,9 +529,9 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             }
 
             // JLS 15.13 - ExpressionName :: [TypeArguments] Identifier
-            Optional<Value> value = createSolver().solveSymbolAsValue(nameWithScope, node);
-            if (value.isPresent()) {
-                return value.get().getType().capture();
+            Optional<ResolvedType> typeOfExpressionName = typeOfExpressionName(classOrInterfaceType, node);
+            if (typeOfExpressionName.isPresent()) {
+                return typeOfExpressionName.get().capture();
             }
 
             throw new UnsolvedSymbolException(
@@ -542,6 +542,45 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         } else {
             throw new UnsupportedOperationException(node.getType().getClass().getCanonicalName());
         }
+    }
+
+    /**
+     * The type of an expression name that the parser gave as a type, as {@code a} or {@code A.b.c} in
+     * {@code a::m} and {@code A.b.c::m}. JLS 6.5.6:
+     * <ul>
+     *     <li>a simple name is a variable in scope;</li>
+     *     <li>a qualified name {@code Q.Id} is the field {@code Id} of the type that Q is, or that Q has.</li>
+     * </ul>
+     *
+     * @param name the name
+     * @param node the node where the name is used
+     */
+    private Optional<ResolvedType> typeOfExpressionName(ClassOrInterfaceType name, Node node) {
+        if (!name.getScope().isPresent()) {
+            return createSolver()
+                    .solveSymbolAsValue(name.getNameAsString(), node)
+                    .map(Value::getType);
+        }
+        ClassOrInterfaceType qualifier = name.getScope().get();
+        SymbolReference<ResolvedTypeDeclaration> typeOfQualifier =
+                JavaParserFactory.getContext(node, typeSolver).solveType(qualifier.getNameWithScope());
+        Optional<ResolvedType> qualifierType = typeOfQualifier.isSolved()
+                ? Optional.of(new ReferenceTypeImpl(
+                        typeOfQualifier.getCorrespondingDeclaration().asReferenceType()))
+                : typeOfExpressionName(qualifier, node);
+        return qualifierType
+                .filter(ResolvedType::isReferenceType)
+                .flatMap(type -> typeOfField(type.asReferenceType(), name.getNameAsString()));
+    }
+
+    private static Optional<ResolvedType> typeOfField(ResolvedReferenceType type, String name) {
+        Optional<ResolvedReferenceTypeDeclaration> declaration = type.getTypeDeclaration();
+        if (declaration.isPresent()
+                && declaration.get().isEnum()
+                && declaration.get().asEnum().hasEnumConstant(name)) {
+            return Optional.of(declaration.get().asEnum().getEnumConstant(name).getType());
+        }
+        return type.getFieldType(name);
     }
 
     @Override

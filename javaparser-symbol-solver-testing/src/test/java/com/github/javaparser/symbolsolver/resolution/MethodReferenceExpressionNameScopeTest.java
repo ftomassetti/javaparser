@@ -70,6 +70,31 @@ class MethodReferenceExpressionNameScopeTest {
     }
 
     @Test
+    void aQualifiedNameThatIsAnEnumConstantHasTheTypeOfTheEnum() {
+        ClassOrInterfaceType scope =
+                scopeOfMethodReference("class A { enum Version { CURRENT; String label() { return null; } }"
+                        + " Supplier<String> m() { return Version.CURRENT::label; } }");
+
+        assertEquals("A.Version", scope.resolve().describe());
+    }
+
+    @Test
+    void aQualifiedNameThatIsAFieldOfAFieldHasTheTypeOfTheLastField() {
+        ClassOrInterfaceType scope = scopeOfMethodReference("class A { static class B { String text; } static B b;"
+                + " Supplier<Integer> m() { return A.b.text::length; } }");
+
+        assertEquals("java.lang.String", scope.resolve().describe());
+    }
+
+    @Test
+    void aQualifiedNameThatIsAFieldOfAVariableHasTheTypeOfTheField() {
+        ClassOrInterfaceType scope = scopeOfMethodReference(
+                "class A { List<String> names; Supplier<Integer> m(A other) { return other.names::size; } }");
+
+        assertEquals("java.util.List<java.lang.String>", scope.resolve().describe());
+    }
+
+    @Test
     void theNameOfATypeIsStillAType() {
         ClassOrInterfaceType scope =
                 scopeOfMethodReference("class A { Function<String, Integer> m() { return String::length; } }");
