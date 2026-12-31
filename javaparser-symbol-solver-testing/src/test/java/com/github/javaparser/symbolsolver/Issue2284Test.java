@@ -21,14 +21,18 @@
 package com.github.javaparser.symbolsolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.body.EnumConstantDeclaration;
+import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 
 public class Issue2284Test extends AbstractSymbolResolutionTest {
@@ -54,9 +58,20 @@ public class Issue2284Test extends AbstractSymbolResolutionTest {
                 + "}";
 
         CompilationUnit cu = StaticJavaParser.parse(s);
-        List<MethodDeclaration> mds = cu.findAll(MethodDeclaration.class);
-        mds.forEach(md -> {
-            assertEquals("Enum.getEnumName()", md.resolve().getQualifiedSignature());
-        });
+        MethodDeclaration ofConstant = cu.findFirst(EnumConstantDeclaration.class)
+                .get()
+                .getClassBody()
+                .get(0)
+                .asMethodDeclaration();
+        MethodDeclaration ofEnum = cu.findFirst(EnumDeclaration.class)
+                .get()
+                .getMethodsByName("getEnumName")
+                .get(0);
+
+        // the method of the body of the constant is declared by the anonymous class of that body (JLS 8.9.1)
+        ResolvedMethodDeclaration methodOfConstant = ofConstant.resolve();
+        assertEquals("getEnumName()", methodOfConstant.getSignature());
+        assertTrue(methodOfConstant.declaringType() instanceof JavaParserAnonymousClassDeclaration);
+        assertEquals("Enum.getEnumName()", ofEnum.resolve().getQualifiedSignature());
     }
 }

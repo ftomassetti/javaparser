@@ -21,9 +21,14 @@
 
 package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
+
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.BodyDeclaration;
+import com.github.javaparser.ast.body.EnumConstantDeclaration;
+import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
@@ -51,19 +56,22 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * An anonymous class declaration representation.
+ * An anonymous class: the one that an instance creation with a class body declares (JLS §15.9.5), or the one that
+ * the class body of an enum constant declares (JLS §8.9.1).
  */
 public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaration
         implements MethodUsageResolutionCapability {
 
     private final TypeSolver typeSolver;
-    private final ObjectCreationExpr wrappedNode;
+    private final Node wrappedNode;
+    private final List<BodyDeclaration<?>> members;
     private final ResolvedTypeDeclaration superTypeDeclaration;
     private final String name = "Anonymous-" + UUID.randomUUID();
 
     public JavaParserAnonymousClassDeclaration(ObjectCreationExpr wrappedNode, TypeSolver typeSolver) {
         this.typeSolver = typeSolver;
         this.wrappedNode = wrappedNode;
+        this.members = wrappedNode.getAnonymousClassBody().orElseGet(NodeList::new);
 
         ClassOrInterfaceType superType = wrappedNode.getType();
         String superTypeName = superType.getName().getId();
@@ -75,18 +83,24 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
         superTypeDeclaration = context.solveType(superTypeName).getCorrespondingDeclaration();
     }
 
+    /** The anonymous class that the class body of the enum constant declares: a subclass of the enum. */
+    public JavaParserAnonymousClassDeclaration(EnumConstantDeclaration wrappedNode, TypeSolver typeSolver) {
+        this.typeSolver = typeSolver;
+        this.wrappedNode = wrappedNode;
+        this.members = wrappedNode.getClassBody();
+        this.superTypeDeclaration =
+                new JavaParserEnumDeclaration((EnumDeclaration) demandParentNode(wrappedNode), typeSolver);
+    }
+
     public ResolvedTypeDeclaration getSuperTypeDeclaration() {
         return superTypeDeclaration;
     }
 
     public <T extends Node> List<T> findMembersOfKind(final Class<T> memberClass) {
-        if (wrappedNode.getAnonymousClassBody().isPresent()) {
-            return wrappedNode.getAnonymousClassBody().get().stream()
-                    .filter(node -> memberClass.isAssignableFrom(node.getClass()))
-                    .map(memberClass::cast)
-                    .collect(Collectors.toList());
-        }
-        return Collections.emptyList();
+        return members.stream()
+                .filter(node -> memberClass.isAssignableFrom(node.getClass()))
+                .map(memberClass::cast)
+                .collect(Collectors.toList());
     }
 
     public Context getContext() {
@@ -123,7 +137,11 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
      * Limitation: the ones of a diamond are not inferred, and the type parameters stand for them.
      */
     private ResolvedReferenceType getSuperType() {
-        ClassOrInterfaceType superType = wrappedNode.getType();
+        if (!(wrappedNode instanceof ObjectCreationExpr)) {
+            return new ReferenceTypeImpl(superTypeDeclaration.asReferenceType());
+        }
+        ObjectCreationExpr creation = (ObjectCreationExpr) wrappedNode;
+        ClassOrInterfaceType superType = creation.getType();
         if (superType.isUsingDiamondOperator()) {
             return new ReferenceTypeImpl(superTypeDeclaration.asReferenceType());
         }
@@ -131,7 +149,7 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
         List<ResolvedType> typeArguments = new ArrayList<>();
         for (Type typeArgument : superType.getTypeArguments().orElseGet(NodeList::new)) {
             typeArguments.add(new LazyType(v -> JavaParserFacade.get(typeSolver)
-                    .convert(typeArgument, new ObjectCreationContext(wrappedNode, typeSolver))));
+                    .convert(typeArgument, new ObjectCreationContext(creation, typeSolver))));
         }
         return new ReferenceTypeImpl(superTypeDeclaration.asReferenceType(), typeArguments);
     }
