@@ -78,23 +78,16 @@ public class MemberResolutionLogic {
                 ResolvedReferenceTypeDeclaration ancestorReferenceTypeDeclaration = ancestor.getTypeDeclaration()
                         .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty."));
 
-                for (ResolvedTypeDeclaration internalTypeDeclaration :
-                        ancestorReferenceTypeDeclaration.internalTypes()) {
-                    boolean visible = true;
-                    if (internalTypeDeclaration instanceof ResolvedReferenceTypeDeclaration) {
-                        ResolvedReferenceTypeDeclaration resolvedReferenceTypeDeclaration =
-                                internalTypeDeclaration.asReferenceType();
-                        if (resolvedReferenceTypeDeclaration instanceof HasAccessSpecifier) {
-                            visible = ((HasAccessSpecifier) resolvedReferenceTypeDeclaration).accessSpecifier()
-                                    != AccessSpecifier.PRIVATE;
-                        }
+                Optional<? extends ResolvedTypeDeclaration> memberType =
+                        ancestorReferenceTypeDeclaration.internalTypes().stream()
+                                .filter(type -> type.getName().equals(name))
+                                .findFirst();
+                if (memberType.isPresent()) {
+                    if (isInheritedBy(declaration, memberType.get(), ancestorReferenceTypeDeclaration)) {
+                        return memberType.get();
                     }
-                    if (internalTypeDeclaration.getName().equals(name)) {
-                        if (visible) {
-                            return internalTypeDeclaration;
-                        }
-                        return null;
-                    }
+                    // Even if it is not inherited, it hides the ones that this ancestor would inherit (JLS 8.5)
+                    continue;
                 }
 
                 // check recursively the ancestors of this ancestor
@@ -108,6 +101,24 @@ public class MemberResolutionLogic {
             }
         }
         return null; // FIXME -- Avoid returning null.
+    }
+
+    /**
+     * A type inherits the member types of its supertypes that are not private, and the ones with package access only
+     * within the same package (JLS 8.5). The member types of an interface are public (JLS 9.5).
+     */
+    private static boolean isInheritedBy(
+            ResolvedReferenceTypeDeclaration heir,
+            ResolvedTypeDeclaration memberType,
+            ResolvedReferenceTypeDeclaration declaringType) {
+        if (declaringType.isInterface() || !(memberType instanceof HasAccessSpecifier)) {
+            return true;
+        }
+        AccessSpecifier access = ((HasAccessSpecifier) memberType).accessSpecifier();
+        if (access == AccessSpecifier.NONE) {
+            return heir.getPackageName().equals(declaringType.getPackageName());
+        }
+        return access != AccessSpecifier.PRIVATE;
     }
 
     /**

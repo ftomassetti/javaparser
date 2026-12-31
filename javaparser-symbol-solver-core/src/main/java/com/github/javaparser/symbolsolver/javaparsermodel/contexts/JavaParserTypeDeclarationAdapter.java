@@ -128,9 +128,31 @@ public class JavaParserTypeDeclarationAdapter {
             }
         }
 
-        // Before checking the ancestors of the node,
-        // it is necessary to check that the name to be resolved is not declared in the compilation unit.
-        // An example is provided in the issue https://github.com/javaparser/javaparser/issues/3214
+        // An inherited member type shadows any same-named type in an enclosing scope (JLS 6.4.1)
+        // For a composite name like "Sub.Test" where "Sub" is itself an inherited nested type,
+        // resolve iteratively: find "Sub" in ancestors, then resolve "Test" within it (#3550).
+        if (isCompositeName(name)) {
+            int firstDot = name.indexOf('.');
+            String outerName = name.substring(0, firstDot);
+            String remainingName = name.substring(firstDot + 1);
+            ResolvedTypeDeclaration outerType =
+                    MemberResolutionLogic.checkAncestorsForType(outerName, this.typeDeclaration);
+            if (outerType instanceof JavaParserClassDeclaration) {
+                SymbolReference<ResolvedTypeDeclaration> innerRef =
+                        ((JavaParserClassDeclaration) outerType).solveType(remainingName);
+                if (innerRef.isSolved()) return innerRef;
+            } else if (outerType instanceof JavaParserInterfaceDeclaration) {
+                SymbolReference<ResolvedTypeDeclaration> innerRef =
+                        ((JavaParserInterfaceDeclaration) outerType).solveType(remainingName);
+                if (innerRef.isSolved()) return innerRef;
+            }
+        } else {
+            ResolvedTypeDeclaration type = MemberResolutionLogic.checkAncestorsForType(name, this.typeDeclaration);
+            if (type != null) {
+                return SymbolReference.solved(type);
+            }
+        }
+
         SymbolReference<ResolvedTypeDeclaration> symbolRef = context.getParent()
                 .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
                 .solveType(name, typeArguments);
@@ -157,31 +179,6 @@ public class JavaParserTypeDeclarationAdapter {
                             .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
                             .solveType(extendedType.getNameWithScope(), typeArguments);
                 }
-            }
-        }
-
-        // Looking at extended classes and implemented interfaces.
-        // For a composite name like "Sub.Test" where "Sub" is itself an inherited nested type,
-        // resolve iteratively: find "Sub" in ancestors, then resolve "Test" within it (#3550).
-        if (isCompositeName(name)) {
-            int firstDot = name.indexOf('.');
-            String outerName = name.substring(0, firstDot);
-            String remainingName = name.substring(firstDot + 1);
-            ResolvedTypeDeclaration outerType =
-                    MemberResolutionLogic.checkAncestorsForType(outerName, this.typeDeclaration);
-            if (outerType instanceof JavaParserClassDeclaration) {
-                SymbolReference<ResolvedTypeDeclaration> innerRef =
-                        ((JavaParserClassDeclaration) outerType).solveType(remainingName);
-                if (innerRef.isSolved()) return innerRef;
-            } else if (outerType instanceof JavaParserInterfaceDeclaration) {
-                SymbolReference<ResolvedTypeDeclaration> innerRef =
-                        ((JavaParserInterfaceDeclaration) outerType).solveType(remainingName);
-                if (innerRef.isSolved()) return innerRef;
-            }
-        } else {
-            ResolvedTypeDeclaration type = MemberResolutionLogic.checkAncestorsForType(name, this.typeDeclaration);
-            if (type != null) {
-                return SymbolReference.solved(type);
             }
         }
 
