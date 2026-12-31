@@ -23,7 +23,6 @@ package com.github.javaparser.symbolsolver.resolution.typeinference.bounds;
 
 import com.github.javaparser.symbolsolver.resolution.typeinference.Bound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.InferenceVariable;
-import com.github.javaparser.symbolsolver.resolution.typeinference.InferenceVariableSubstitution;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -70,10 +69,6 @@ public class ThrowsBound extends Bound {
     }
 
     @Override
-    public boolean isSatisfied(InferenceVariableSubstitution inferenceVariableSubstitution) {
-        throw new UnsupportedOperationException();
-    }
-
     public boolean isThrowsBoundOn(InferenceVariable inferenceVariable) {
         return inferenceVariable.equals(this.inferenceVariable);
     }

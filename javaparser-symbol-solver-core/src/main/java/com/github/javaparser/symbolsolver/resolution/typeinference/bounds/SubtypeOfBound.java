@@ -105,9 +105,4 @@ public class SubtypeOfBound extends Bound {
     public boolean isADependency() {
         return !isProperLowerBound().isPresent() && !isProperUpperBound().isPresent();
     }
-
-    @Override
-    public boolean isSatisfied(InferenceVariableSubstitution inferenceVariableSubstitution) {
-        throw new UnsupportedOperationException();
-    }
 }
