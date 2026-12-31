@@ -64,9 +64,9 @@ commons-lang	TYPE	TypeExpr	wrong	20
 commons-lang	TYPE	UnaryExpr	ok	1019
 guava	CALL	ExplicitConstructorInvocationStmt	ok	389
 guava	CALL	MethodCallExpr	exception	26
-guava	CALL	MethodCallExpr	ok	25021
+guava	CALL	MethodCallExpr	ok	25129
 guava	CALL	MethodCallExpr	unsolved	163
-guava	CALL	MethodCallExpr	wrong	116
+guava	CALL	MethodCallExpr	wrong	8
 guava	CALL	MethodReferenceExpr	exception	16
 guava	CALL	MethodReferenceExpr	n/a	3
 guava	CALL	MethodReferenceExpr	ok	92
@@ -155,9 +155,9 @@ guava	TYPE	UnaryExpr	ok	1807
 guava	TYPE	UnaryExpr	wrong	2
 jool	CALL	ExplicitConstructorInvocationStmt	ok	6
 jool	CALL	MethodCallExpr	exception	47
-jool	CALL	MethodCallExpr	ok	10129
+jool	CALL	MethodCallExpr	ok	10460
 jool	CALL	MethodCallExpr	unsolved	938
-jool	CALL	MethodCallExpr	wrong	340
+jool	CALL	MethodCallExpr	wrong	9
 jool	CALL	MethodReferenceExpr	exception	5
 jool	CALL	MethodReferenceExpr	ok	114
 jool	CALL	MethodReferenceExpr	unsolved	50
