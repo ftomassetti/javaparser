@@ -131,4 +131,23 @@ class InvocationTypeTest extends AbstractResolutionTest {
     void aRawResultOfALambdaIsTheTypeOfTheInvocation() {
         assertEquals("java.util.Optional", typeOf("rawInLambda"));
     }
+
+    /** JLS 4.10.4: the lub of two types with several minimal common supertypes is their intersection. */
+    @Test
+    void aTypeArgumentInferredFromTwoArgumentsIsAnIntersection() {
+        cu = StaticJavaParser.parse("import java.util.*; import java.util.concurrent.*;\n"
+                + "class U {\n"
+                + "  static <T> T first(T a, T b) { return a; }\n"
+                + "  static abstract class S<E> extends AbstractCollection<E> implements Set<E>, java.io.Serializable {}\n"
+                + "  Set<String> m(CopyOnWriteArraySet<String> c, S<String> s) {\n"
+                + "    Set<String> intersection = first(c, s);\n"
+                + "    return intersection;\n"
+                + "  }\n"
+                + "}");
+
+        assertEquals(
+                "java.util.AbstractCollection<java.lang.String> & java.io.Serializable"
+                        + " & java.util.Set<java.lang.String>",
+                typeOf("intersection"));
+    }
 }

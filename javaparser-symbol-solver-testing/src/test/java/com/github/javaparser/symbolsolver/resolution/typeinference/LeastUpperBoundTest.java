@@ -167,9 +167,7 @@ class LeastUpperBoundTest {
         ResolvedType a = types.get(0);
         ResolvedType b = types.get(1);
         ResolvedType lub = leastUpperBound(a, b);
-        ResolvedType expected = types.get(2);
-        // should be <I1 & I2>, not only I1 (first interface of first type analyzed)
-        assertEquals(expected, lub);
+        assertEquals("I1 & I2", lub.describe());
     }
 
     @Test
@@ -329,11 +327,9 @@ class LeastUpperBoundTest {
     void lub_of_generics_with_type_and_extends_wildcard() {
         ResolvedType list1 = genericType(List.class.getCanonicalName(), Integer.class.getCanonicalName());
         ResolvedType list2 = genericType(List.class.getCanonicalName(), extendsBound(Long.class.getCanonicalName()));
-        // lcta(U, ? extends V) = ? extends lub(U, V)
-        ResolvedType expected =
-                genericType(List.class.getCanonicalName(), extendsBound(Number.class.getCanonicalName()));
+        // lcta(U, ? extends V) = ? extends lub(U, V), and lub(Integer, Long) is Number & Comparable<...> & ...
         ResolvedType lub = leastUpperBound(list1, list2);
-        assertEquals(expected.describe(), lub.describe());
+        assertStartsWith("java.util.List<? extends java.lang.Number & java.lang.Comparable<", lub.describe());
     }
 
     @Test
@@ -385,8 +381,8 @@ class LeastUpperBoundTest {
         // both type arguments are computed from the same lcta, so they must be equal
         ResolvedType lub = leastUpperBound(map1, map2);
         List<ResolvedType> typeArguments = lub.asReferenceType().typeParametersValues();
-        assertEquals(
-                "? extends java.util.List<? extends java.io.Serializable>",
+        assertStartsWith(
+                "? extends java.util.List<? extends java.io.Serializable & java.lang.Comparable<",
                 typeArguments.get(0).describe());
         assertEquals(typeArguments.get(0), typeArguments.get(1));
     }
@@ -425,8 +421,11 @@ class LeastUpperBoundTest {
         ResolvedType strings = new ResolvedArrayType(type(String.class.getCanonicalName()));
         ResolvedType integers = new ResolvedArrayType(type(Integer.class.getCanonicalName()));
         // S[] is a direct supertype of T[] when S is a direct supertype of T (JLS 4.10.3)
-        assertEquals(
-                new ResolvedArrayType(type(Serializable.class.getCanonicalName())), leastUpperBound(strings, integers));
+        ResolvedType lub = leastUpperBound(strings, integers);
+        assertTrue(lub.isArray());
+        assertStartsWith(
+                "java.io.Serializable & java.lang.Comparable<",
+                lub.asArrayType().getComponentType().describe());
     }
 
     @Test
@@ -435,9 +434,11 @@ class LeastUpperBoundTest {
                 new ResolvedArrayType(genericType(List.class.getCanonicalName(), String.class.getCanonicalName()));
         ResolvedType listsOfInteger =
                 new ResolvedArrayType(genericType(List.class.getCanonicalName(), Integer.class.getCanonicalName()));
-        assertEquals(
-                "java.util.List<? extends java.io.Serializable>[]",
-                leastUpperBound(listsOfString, listsOfInteger).describe());
+        ResolvedType lub = leastUpperBound(listsOfString, listsOfInteger);
+        assertTrue(lub.isArray());
+        assertStartsWith(
+                "java.util.List<? extends java.io.Serializable & java.lang.Comparable<",
+                lub.asArrayType().getComponentType().describe());
     }
 
     @Test
@@ -455,11 +456,13 @@ class LeastUpperBoundTest {
         ResolvedType ints = new ResolvedArrayType(ResolvedPrimitiveType.INT);
         ResolvedType strings = new ResolvedArrayType(type(String.class.getCanonicalName()));
         // Object, Cloneable and Serializable are the supertypes of every array type (JLS 4.10.3): the lub is
-        // Cloneable & Serializable, approximated by its first interface in the order of their qualified names
-        assertEquals(type(Serializable.class.getCanonicalName()), leastUpperBound(ints, strings));
+        // Cloneable & Serializable, written in the order of their qualified names
+        String cloneableAndSerializable = "java.io.Serializable & java.lang.Cloneable";
+        assertEquals(cloneableAndSerializable, leastUpperBound(ints, strings).describe());
         assertEquals(
-                type(Serializable.class.getCanonicalName()),
-                leastUpperBound(ints, new ResolvedArrayType(ResolvedPrimitiveType.LONG)));
+                cloneableAndSerializable,
+                leastUpperBound(ints, new ResolvedArrayType(ResolvedPrimitiveType.LONG))
+                        .describe());
     }
 
     @Test
@@ -487,7 +490,7 @@ class LeastUpperBoundTest {
                 "class A { <T extends java.util.List<String>> void m(T t, java.util.ArrayList<Integer> l) {} }");
         // the type arguments of the bound of T are kept
         ResolvedType lub = leastUpperBound(types.get(0), types.get(1));
-        assertEquals("java.util.List<? extends java.io.Serializable>", lub.describe());
+        assertStartsWith("java.util.List<? extends java.io.Serializable & java.lang.Comparable<", lub.describe());
     }
 
     @Test
@@ -611,10 +614,15 @@ class LeastUpperBoundTest {
         ResolvedType childInteger = types.get(2);
         ResolvedType childString = types.get(3);
 
-        // lub(Integer, String) is an infinite type (Comparable<? extends lub(Integer, String)>), approximated by
-        // the first minimal erased candidate
+        // lub(Integer, String) is an infinite type (Comparable<? extends lub(Integer, String)>): the inner one is
+        // cut to Comparable
         ResolvedType lub = leastUpperBound(childInteger, childString);
-        assertEquals("Child<? extends java.io.Serializable>", lub.describe());
+        assertStartsWith("Child<? extends java.io.Serializable & java.lang.Comparable<", lub.describe());
+    }
+
+    /** The other types of an intersection depend on the version of the JDK (Constable since 12). */
+    private static void assertStartsWith(String prefix, String actual) {
+        assertTrue(actual.startsWith(prefix), actual);
     }
 
     private List<ResolvedType> types(String... types) {

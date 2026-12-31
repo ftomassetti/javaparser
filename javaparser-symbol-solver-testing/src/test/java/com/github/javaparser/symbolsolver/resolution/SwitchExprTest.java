@@ -304,9 +304,10 @@ public class SwitchExprTest {
 
         SwitchExpr switchExpr = cu.findFirst(SwitchExpr.class).get();
         ResolvedType resolvedType = switchExpr.calculateResolvedType();
-        // String and StringBuilder both implement CharSequence and Serializable
-        // LUB should be one of their common supertypes
-        assertEquals("java.io.Serializable", resolvedType.describe());
+        // String and StringBuilder both implement CharSequence and Serializable, and Comparable since Java 11
+        assertTrue(
+                resolvedType.describe().startsWith("java.io.Serializable & java.lang.CharSequence"),
+                resolvedType.describe());
     }
 
     /**
@@ -523,8 +524,10 @@ public class SwitchExprTest {
 
         SwitchExpr switchExpr = cu.findFirst(SwitchExpr.class).get();
         ResolvedType resolvedType = switchExpr.calculateResolvedType();
-        // LUB of Integer and String is Serializable (both implement it)
-        assertEquals("java.io.Serializable", resolvedType.describe());
+        // Integer and String both implement Serializable and Comparable, and Constable since Java 12
+        assertTrue(
+                resolvedType.describe().startsWith("java.io.Serializable & java.lang.Comparable<"),
+                resolvedType.describe());
     }
 
     /**

@@ -68,8 +68,8 @@ guava	TYPE	InstanceOfExpr	ok	629
 guava	TYPE	IntegerLiteralExpr	ok	6769
 guava	TYPE	LambdaExpr	ok	202
 guava	TYPE	LongLiteralExpr	ok	271
-guava	TYPE	MethodCallExpr	ok	25323
-guava	TYPE	MethodCallExpr	wrong	3
+guava	TYPE	MethodCallExpr	ok	25324
+guava	TYPE	MethodCallExpr	wrong	2
 guava	TYPE	MethodReferenceExpr	ok	167
 guava	TYPE	NameExpr	n/a	22
 guava	TYPE	NameExpr	ok	49484
