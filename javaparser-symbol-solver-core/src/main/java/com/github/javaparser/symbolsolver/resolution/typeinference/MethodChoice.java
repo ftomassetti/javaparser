@@ -22,13 +22,18 @@
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
 import com.github.javaparser.ast.DataKey;
+import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.ConditionalExpr;
 import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
+import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.MethodAmbiguityException;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
@@ -39,13 +44,14 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.TargetType;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -92,7 +98,13 @@ public class MethodChoice {
      *     the same signature
      */
     public Optional<ResolvedMethodDeclaration> of(MethodCallExpr call, List<ResolvedMethodDeclaration> candidates) {
-        return choose(candidates, new ArgumentsOfCall(call));
+        Members members = new Members(() -> {
+            ResolvedType receiver =
+                    call.getScope().isPresent() ? facade.getType(call.getScope().get()) : facade.getTypeOfThisIn(call);
+            return facade.findReceiverTypes(receiver);
+        });
+        Arguments arguments = new ArgumentExpressions(call, call.getArguments(), call.getTypeArguments());
+        return methodAmong(maximallySpecific(candidates, arguments, members), members);
     }
 
     /**
@@ -106,94 +118,204 @@ public class MethodChoice {
             List<ResolvedType> argumentTypes,
             Collection<ResolvedReferenceType> receiverTypes,
             List<ResolvedMethodDeclaration> candidates) {
-        return choose(candidates, new ArgumentTypes(argumentTypes, receiverTypes));
+        Members members = new Members(() -> receiverTypes);
+        return methodAmong(maximallySpecific(candidates, new ArgumentTypes(argumentTypes), members), members);
     }
 
-    private Optional<ResolvedMethodDeclaration> choose(
-            List<ResolvedMethodDeclaration> candidates, Arguments arguments) {
+    /**
+     * The constructor that an instance creation invokes (§15.9.3).
+     *
+     * @param created the type of the object created: its type arguments replace the type parameters of the class.
+     *     With the diamond they are inferred, together with those of the constructor.
+     * @param candidates the accessible constructors of the class
+     * @return empty when no constructor is applicable
+     * @throws MethodAmbiguityException when several applicable constructors are maximally specific
+     */
+    public Optional<ResolvedConstructorDeclaration> ofConstructor(
+            ObjectCreationExpr creation,
+            ResolvedReferenceType created,
+            List<ResolvedConstructorDeclaration> candidates) {
+        Arguments arguments = new ArgumentExpressions(creation, creation.getArguments(), creation.getTypeArguments());
+        boolean isDiamond = creation.getType().isUsingDiamondOperator();
+        return constructorAmong(maximallySpecific(
+                candidates, arguments, constructor -> constructorOf(created, constructor, isDiamond)));
+    }
+
+    /**
+     * The constructor that {@code this(...)} or {@code super(...)} invokes (§8.8.7.1).
+     *
+     * @param created the superclass as the class extends it, for {@code super(...)}; empty for {@code this(...)}
+     * @see #ofConstructor(ObjectCreationExpr, ResolvedReferenceType, List)
+     */
+    public Optional<ResolvedConstructorDeclaration> ofConstructor(
+            ExplicitConstructorInvocationStmt invocation,
+            Optional<ResolvedReferenceType> created,
+            List<ResolvedConstructorDeclaration> candidates) {
+        Arguments arguments =
+                new ArgumentExpressions(invocation, invocation.getArguments(), invocation.getTypeArguments());
+        return constructorAmong(
+                maximallySpecific(candidates, arguments, constructor -> new Candidate(constructor, created)));
+    }
+
+    /**
+     * The constructor that is invoked with arguments of the given types, as for a constructor reference
+     * (§15.13.1).
+     *
+     * @param inferTypeArguments whether the type arguments of the class are inferred, because the reference gives
+     *     none
+     * @see #ofConstructor(ObjectCreationExpr, ResolvedReferenceType, List)
+     */
+    public Optional<ResolvedConstructorDeclaration> ofConstructor(
+            List<ResolvedType> argumentTypes,
+            ResolvedReferenceType created,
+            boolean inferTypeArguments,
+            List<ResolvedConstructorDeclaration> candidates) {
+        return constructorAmong(maximallySpecific(
+                candidates,
+                new ArgumentTypes(argumentTypes),
+                constructor -> constructorOf(created, constructor, inferTypeArguments)));
+    }
+
+    private static Candidate constructorOf(
+            ResolvedReferenceType created, ResolvedConstructorDeclaration constructor, boolean inferTypeArguments) {
+        return inferTypeArguments
+                ? new Candidate(
+                        constructor,
+                        Optional.empty(),
+                        constructor.declaringType().getTypeParameters())
+                : new Candidate(constructor, Optional.of(created));
+    }
+
+    /**
+     * The applicable methods of the first phase that has some, without those that another one is strictly more
+     * specific than (§15.12.2.2 to §15.12.2.5).
+     *
+     * @param asMember each method as a member of the type it is invoked on
+     */
+    private <M extends ResolvedMethodLikeDeclaration> List<M> maximallySpecific(
+            List<M> candidates, Arguments arguments, Function<M, Candidate> asMember) {
         for (Phase phase : Phase.values()) {
             boolean variableArity = phase == Phase.VARIABLE_ARITY;
-            List<ResolvedMethodDeclaration> applicable = candidates.stream()
-                    .filter(method -> isPotentiallyApplicable(method, arguments, phase))
-                    .filter(method -> arguments.isApplicable(method, variableArity))
+            List<M> applicable = candidates.stream()
+                    .filter(method -> isPotentiallyApplicable(asMember.apply(method), arguments, phase))
+                    .filter(method -> arguments.isApplicable(asMember.apply(method), variableArity))
                     .collect(Collectors.toList());
             if (!applicable.isEmpty()) {
                 arguments.chosenBy(variableArity);
-                return Optional.of(mostSpecific(applicable, arguments, variableArity));
+                return applicable.stream()
+                        .filter(method -> applicable.stream()
+                                .noneMatch(other -> other != method
+                                        && isStrictlyMoreSpecific(
+                                                asMember.apply(other),
+                                                asMember.apply(method),
+                                                arguments.size(),
+                                                variableArity)))
+                        .collect(Collectors.toList());
             }
         }
-        return Optional.empty();
+        return Collections.emptyList();
     }
 
-    /** The arguments of an invocation, and the type that the method is invoked on. */
-    private abstract class Arguments {
+    private boolean isStrictlyMoreSpecific(Candidate m1, Candidate m2, int n, boolean variableArity) {
+        return new TypeInference(typeSolver).isMoreSpecific(m1, m2, n, variableArity)
+                && !new TypeInference(typeSolver).isMoreSpecific(m2, m1, n, variableArity);
+    }
+
+    private static Optional<ResolvedConstructorDeclaration> constructorAmong(
+            List<ResolvedConstructorDeclaration> maximallySpecific) {
+        if (maximallySpecific.size() > 1) {
+            throw ambiguityBetween(maximallySpecific.get(0), maximallySpecific.get(1));
+        }
+        return maximallySpecific.stream().findFirst();
+    }
+
+    private static MethodAmbiguityException ambiguityBetween(
+            ResolvedMethodLikeDeclaration first, ResolvedMethodLikeDeclaration second) {
+        return new MethodAmbiguityException("Ambiguous method call: cannot find a most applicable method: "
+                + first.getQualifiedSignature() + ", " + second.getQualifiedSignature());
+    }
+
+    /**
+     * The methods as members of the types they are invoked on (§15.12.3). The types are captured once (§5.1.10):
+     * the candidates are compared as members of the same types.
+     */
+    private static class Members implements Function<ResolvedMethodDeclaration, Candidate> {
+        private final Supplier<Collection<ResolvedReferenceType>> receiverTypes;
         private List<ResolvedReferenceType> capturedReceiverTypes;
 
-        abstract int size();
-
-        /** Whether the invocation gives type arguments that the method cannot take (§15.12.2.1). */
-        abstract boolean hasOtherTypeArgumentsThan(ResolvedMethodDeclaration method);
-
-        /** Whether the argument can be passed for a parameter of type F in the phase, before any inference. */
-        abstract boolean isPotentiallyCompatible(int index, ResolvedType F, Phase phase);
-
-        abstract boolean isApplicable(ResolvedMethodDeclaration method, boolean variableArity);
-
-        abstract Collection<ResolvedReferenceType> receiverTypes();
-
-        /** Called once with the phase of the methods among which the choice is made. */
-        void chosenBy(boolean variableArity) {}
+        Members(Supplier<Collection<ResolvedReferenceType>> receiverTypes) {
+            this.receiverTypes = receiverTypes;
+        }
 
         /**
-         * The type that the method is invoked on, as a parameterization of the type that declares the method
-         * (§15.12.3). The type of the receiver is captured once (§5.1.10): the candidates are compared as members
-         * of the same type.
-         *
-         * @return empty for a static method, for a method of a type that is not generic, and for a method of an
-         *     enclosing class
+         * The receiver is empty for a static method, for a method of a type that is not generic, and for a method
+         * of an enclosing class.
          */
-        Optional<ResolvedReferenceType> receiverOf(ResolvedMethodDeclaration method) {
+        @Override
+        public Candidate apply(ResolvedMethodDeclaration method) {
             if (method.isStatic() || method.declaringType().getTypeParameters().isEmpty()) {
-                return Optional.empty();
+                return new Candidate(method, Optional.empty());
             }
             if (capturedReceiverTypes == null) {
-                capturedReceiverTypes = receiverTypes().stream()
+                capturedReceiverTypes = receiverTypes.get().stream()
                         .map(type -> type.capture().asReferenceType())
                         .collect(Collectors.toList());
             }
             String declaringType = method.declaringType().getQualifiedName();
-            return capturedReceiverTypes.stream()
-                    .map(type -> TypeHelper.findSupertype(type, declaringType))
-                    .filter(Optional::isPresent)
-                    .map(Optional::get)
-                    .findFirst();
+            return new Candidate(
+                    method,
+                    capturedReceiverTypes.stream()
+                            .map(type -> TypeHelper.findSupertype(type, declaringType))
+                            .filter(Optional::isPresent)
+                            .map(Optional::get)
+                            .findFirst());
         }
     }
 
-    private class ArgumentsOfCall extends Arguments {
-        private final MethodCallExpr call;
+    /** The arguments of an invocation. */
+    private abstract static class Arguments {
+        abstract int size();
 
-        ArgumentsOfCall(MethodCallExpr call) {
-            this.call = call;
+        /** Whether the invocation gives type arguments that the method cannot take (§15.12.2.1). */
+        abstract boolean hasOtherTypeArgumentsThan(ResolvedMethodLikeDeclaration method);
+
+        /** Whether the argument can be passed for a parameter of type F in the phase, before any inference. */
+        abstract boolean isPotentiallyCompatible(int index, ResolvedType F, Phase phase);
+
+        abstract boolean isApplicable(Candidate candidate, boolean variableArity);
+
+        /** Called once with the phase of the methods among which the choice is made. */
+        void chosenBy(boolean variableArity) {}
+    }
+
+    /** The argument expressions of a method call, of an instance creation or of {@code this(...)}. */
+    private class ArgumentExpressions extends Arguments {
+        private final Node invocation;
+        private final List<Expression> arguments;
+        private final Optional<NodeList<Type>> typeArguments;
+
+        ArgumentExpressions(Node invocation, List<Expression> arguments, Optional<NodeList<Type>> typeArguments) {
+            this.invocation = invocation;
+            this.arguments = arguments;
+            this.typeArguments = typeArguments;
         }
 
         @Override
         int size() {
-            return call.getArguments().size();
+            return arguments.size();
         }
 
         @Override
-        boolean hasOtherTypeArgumentsThan(ResolvedMethodDeclaration method) {
-            return call.getTypeArguments()
-                    .filter(typeArguments -> method.isGeneric()
-                            && typeArguments.size()
-                                    != method.getTypeParameters().size())
+        boolean hasOtherTypeArgumentsThan(ResolvedMethodLikeDeclaration method) {
+            return typeArguments
+                    .filter(given -> !method.getTypeParameters().isEmpty()
+                            && given.size() != method.getTypeParameters().size())
                     .isPresent();
         }
 
         @Override
         boolean isPotentiallyCompatible(int index, ResolvedType F, Phase phase) {
-            return isPotentiallyCompatible(call.getArgument(index), F, phase);
+            return isPotentiallyCompatible(arguments.get(index), F, phase);
         }
 
         private boolean isPotentiallyCompatible(Expression expression, ResolvedType F, Phase phase) {
@@ -212,30 +334,22 @@ public class MethodChoice {
         }
 
         @Override
-        boolean isApplicable(ResolvedMethodDeclaration method, boolean variableArity) {
-            return new TypeInference(typeSolver).isApplicable(call, method, receiverOf(method), variableArity);
-        }
-
-        @Override
-        Collection<ResolvedReferenceType> receiverTypes() {
-            ResolvedType receiver =
-                    call.getScope().isPresent() ? facade.getType(call.getScope().get()) : facade.getTypeOfThisIn(call);
-            return facade.findReceiverTypes(receiver);
+        boolean isApplicable(Candidate candidate, boolean variableArity) {
+            return new TypeInference(typeSolver).isApplicable(arguments, typeArguments, candidate, variableArity);
         }
 
         @Override
         void chosenBy(boolean variableArity) {
-            call.setData(BY_VARIABLE_ARITY, variableArity);
+            invocation.setData(BY_VARIABLE_ARITY, variableArity);
         }
     }
 
+    /** The types of the arguments, as a method reference has them from its function type. */
     private class ArgumentTypes extends Arguments {
         private final List<ResolvedType> types;
-        private final Collection<ResolvedReferenceType> receiverTypes;
 
-        ArgumentTypes(List<ResolvedType> types, Collection<ResolvedReferenceType> receiverTypes) {
+        ArgumentTypes(List<ResolvedType> types) {
             this.types = types;
-            this.receiverTypes = receiverTypes;
         }
 
         @Override
@@ -244,7 +358,7 @@ public class MethodChoice {
         }
 
         @Override
-        boolean hasOtherTypeArgumentsThan(ResolvedMethodDeclaration method) {
+        boolean hasOtherTypeArgumentsThan(ResolvedMethodLikeDeclaration method) {
             return false;
         }
 
@@ -254,13 +368,8 @@ public class MethodChoice {
         }
 
         @Override
-        boolean isApplicable(ResolvedMethodDeclaration method, boolean variableArity) {
-            return new TypeInference(typeSolver).isApplicable(types, method, receiverOf(method), variableArity);
-        }
-
-        @Override
-        Collection<ResolvedReferenceType> receiverTypes() {
-            return receiverTypes;
+        boolean isApplicable(Candidate candidate, boolean variableArity) {
+            return new TypeInference(typeSolver).isApplicable(types, candidate, variableArity);
         }
     }
 
@@ -268,14 +377,16 @@ public class MethodChoice {
      * Whether the method can be applicable in the phase, before any inference: by the number of its parameters, by
      * the shape of the lambdas and, by strict invocation, without boxing or unboxing (§15.12.2.1, §15.12.2.2).
      */
-    private static boolean isPotentiallyApplicable(ResolvedMethodDeclaration method, Arguments arguments, Phase phase) {
+    private static boolean isPotentiallyApplicable(Candidate candidate, Arguments arguments, Phase phase) {
         Optional<List<ResolvedType>> Fs =
-                TypeInference.formalParameterTypes(method, arguments.size(), phase == Phase.VARIABLE_ARITY);
-        if (!Fs.isPresent() || arguments.hasOtherTypeArgumentsThan(method)) {
+                TypeInference.formalParameterTypes(candidate.method, arguments.size(), phase == Phase.VARIABLE_ARITY);
+        if (!Fs.isPresent() || arguments.hasOtherTypeArgumentsThan(candidate.method)) {
             return false;
         }
         for (int i = 0; i < arguments.size(); i++) {
-            if (!arguments.isPotentiallyCompatible(i, Fs.get().get(i), phase)) {
+            ResolvedType F = Fs.get().get(i);
+            // a type parameter that is inferred stays: a lambda can be passed for it (§15.12.2.1)
+            if (!arguments.isPotentiallyCompatible(i, candidate.infers(F) ? F : candidate.asMember(F), phase)) {
                 return false;
             }
         }
@@ -410,57 +521,37 @@ public class MethodChoice {
     }
 
     /**
-     * The most specific of the applicable methods (§15.12.2.5): the only one that no other is strictly more
-     * specific than. Several can remain when they have the same signature for this receiver: the one that overrides the others, or that a class implements, is chosen as in
-     * {@link #isPreferredTo}.
+     * Several methods can be maximally specific when they have the same signature for this receiver: the one that
+     * overrides the others, or that a class implements, is chosen as in {@link #isPreferredTo}.
      */
-    private ResolvedMethodDeclaration mostSpecific(
-            List<ResolvedMethodDeclaration> applicable, Arguments arguments, boolean variableArity) {
-        if (applicable.size() == 1) {
-            return applicable.get(0);
+    private static Optional<ResolvedMethodDeclaration> methodAmong(
+            List<ResolvedMethodDeclaration> maximallySpecific, Members members) {
+        if (maximallySpecific.isEmpty()) {
+            return Optional.empty();
         }
-        List<ResolvedMethodDeclaration> maximal = new ArrayList<>();
-        for (ResolvedMethodDeclaration method : applicable) {
-            boolean isMaximal = applicable.stream()
-                    .noneMatch(other -> other != method
-                            && isMoreSpecific(other, method, arguments, variableArity)
-                            && !isMoreSpecific(method, other, arguments, variableArity));
-            if (isMaximal) {
-                maximal.add(method);
+        ResolvedMethodDeclaration chosen = maximallySpecific.get(0);
+        for (ResolvedMethodDeclaration other : maximallySpecific.subList(1, maximallySpecific.size())) {
+            if (!haveSameSignature(members.apply(chosen), members.apply(other))) {
+                throw ambiguityBetween(chosen, other);
             }
-        }
-        ResolvedMethodDeclaration chosen = maximal.get(0);
-        for (ResolvedMethodDeclaration other : maximal.subList(1, maximal.size())) {
-            if (!haveSameSignature(chosen, other, arguments)) {
-                throw new MethodAmbiguityException("Ambiguous method call: cannot find a most applicable method: "
-                        + chosen.getQualifiedSignature() + ", " + other.getQualifiedSignature());
-            }
-            if (isPreferredTo(other, chosen, maximal)) {
+            if (isPreferredTo(other, chosen, maximallySpecific)) {
                 chosen = other;
             }
         }
-        return chosen;
-    }
-
-    private boolean isMoreSpecific(
-            ResolvedMethodDeclaration m1, ResolvedMethodDeclaration m2, Arguments arguments, boolean variableArity) {
-        return new TypeInference(typeSolver)
-                .isMoreSpecific(
-                        m1, arguments.receiverOf(m1), m2, arguments.receiverOf(m2), arguments.size(), variableArity);
+        return Optional.of(chosen);
     }
 
     /**
      * Whether the two methods have the same signature as members of the type they are invoked on: the erasures of
      * the types of their parameters are the same.
      */
-    private static boolean haveSameSignature(
-            ResolvedMethodDeclaration m1, ResolvedMethodDeclaration m2, Arguments arguments) {
-        if (m1.getNumberOfParams() != m2.getNumberOfParams()) {
+    private static boolean haveSameSignature(Candidate m1, Candidate m2) {
+        if (m1.method.getNumberOfParams() != m2.method.getNumberOfParams()) {
             return false;
         }
-        for (int i = 0; i < m1.getNumberOfParams(); i++) {
-            ResolvedType S = asMemberOf(m1.getParam(i).getType(), arguments.receiverOf(m1));
-            ResolvedType T = asMemberOf(m2.getParam(i).getType(), arguments.receiverOf(m2));
+        for (int i = 0; i < m1.method.getNumberOfParams(); i++) {
+            ResolvedType S = asMemberOf(m1.method.getParam(i).getType(), m1.receiver);
+            ResolvedType T = asMemberOf(m2.method.getParam(i).getType(), m2.receiver);
             if (!S.erasure().describe().equals(T.erasure().describe())) {
                 return false;
             }
