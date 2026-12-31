@@ -47,12 +47,10 @@ commons-lang	TYPE	ThisExpr	ok	942
 commons-lang	TYPE	TypeExpr	ok	90
 commons-lang	TYPE	UnaryExpr	ok	1019
 guava	CALL	ExplicitConstructorInvocationStmt	ok	389
-guava	CALL	MethodCallExpr	ok	25309
+guava	CALL	MethodCallExpr	ok	25312
 guava	CALL	MethodCallExpr	unsolved	14
-guava	CALL	MethodCallExpr	wrong	3
 guava	CALL	MethodReferenceExpr	exception	4
-guava	CALL	MethodReferenceExpr	n/a	3
-guava	CALL	MethodReferenceExpr	ok	160
+guava	CALL	MethodReferenceExpr	ok	163
 guava	CALL	ObjectCreationExpr	n/a	355
 guava	CALL	ObjectCreationExpr	ok	2855
 guava	NAME	FieldAccessExpr	n/a	40
