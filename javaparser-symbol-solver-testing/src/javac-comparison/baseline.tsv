@@ -73,9 +73,9 @@ guava	CALL	MethodReferenceExpr	unsolved	53
 guava	CALL	MethodReferenceExpr	wrong	3
 guava	CALL	ObjectCreationExpr	exception	5
 guava	CALL	ObjectCreationExpr	n/a	355
-guava	CALL	ObjectCreationExpr	ok	2801
+guava	CALL	ObjectCreationExpr	ok	2802
 guava	CALL	ObjectCreationExpr	unsolved	2
-guava	CALL	ObjectCreationExpr	wrong	47
+guava	CALL	ObjectCreationExpr	wrong	46
 guava	NAME	FieldAccessExpr	n/a	40
 guava	NAME	FieldAccessExpr	ok	4450
 guava	NAME	FieldAccessExpr	unsolved	59
@@ -101,9 +101,9 @@ guava	TYPE	CharLiteralExpr	ok	249
 guava	TYPE	ClassExpr	ok	154
 guava	TYPE	ClassExpr	unsolved	5
 guava	TYPE	ClassOrInterfaceType	n/a	124
-guava	TYPE	ClassOrInterfaceType	ok	50038
+guava	TYPE	ClassOrInterfaceType	ok	50040
 guava	TYPE	ClassOrInterfaceType	unsolved	60
-guava	TYPE	ClassOrInterfaceType	wrong	775
+guava	TYPE	ClassOrInterfaceType	wrong	773
 guava	TYPE	ConditionalExpr	exception	2
 guava	TYPE	ConditionalExpr	ok	707
 guava	TYPE	ConditionalExpr	wrong	4
@@ -133,9 +133,9 @@ guava	TYPE	NameExpr	ok	49249
 guava	TYPE	NameExpr	unsolved	65
 guava	TYPE	NameExpr	wrong	163
 guava	TYPE	NullLiteralExpr	ok	2069
-guava	TYPE	ObjectCreationExpr	ok	2432
+guava	TYPE	ObjectCreationExpr	ok	2433
 guava	TYPE	ObjectCreationExpr	unsolved	4
-guava	TYPE	ObjectCreationExpr	wrong	774
+guava	TYPE	ObjectCreationExpr	wrong	773
 guava	TYPE	PrimitiveType	ok	10548
 guava	TYPE	StringLiteralExpr	ok	3368
 guava	TYPE	SuperExpr	exception	9
