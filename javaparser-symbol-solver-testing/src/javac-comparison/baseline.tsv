@@ -26,12 +26,10 @@ commons-lang	TYPE	EnclosedExpr	ok	245
 commons-lang	TYPE	FieldAccessExpr	ok	2052
 commons-lang	TYPE	InstanceOfExpr	ok	215
 commons-lang	TYPE	IntegerLiteralExpr	ok	2783
-commons-lang	TYPE	LambdaExpr	ok	225
-commons-lang	TYPE	LambdaExpr	wrong	18
+commons-lang	TYPE	LambdaExpr	ok	243
 commons-lang	TYPE	LongLiteralExpr	ok	88
 commons-lang	TYPE	MethodCallExpr	ok	8801
-commons-lang	TYPE	MethodReferenceExpr	ok	93
-commons-lang	TYPE	MethodReferenceExpr	wrong	6
+commons-lang	TYPE	MethodReferenceExpr	ok	99
 commons-lang	TYPE	NameExpr	ok	24312
 commons-lang	TYPE	NullLiteralExpr	ok	1434
 commons-lang	TYPE	ObjectCreationExpr	ok	951
