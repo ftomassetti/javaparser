@@ -134,4 +134,15 @@ class ReflectionEnumDeclarationTest extends AbstractSymbolResolutionTest {
                 typeSolver.solveType("com.github.javaparser.symbolsolver.reflectionmodel.MyModifier");
         assertEquals(Collections.emptySet(), modifier.internalTypes());
     }
+
+    @Test
+    void theSuperclassIsAnAncestor() {
+        // JLS 8.9: the direct superclass of an enum E is Enum<E>
+        ReflectionEnumDeclaration modifier = (ReflectionEnumDeclaration)
+                typeSolver.solveType("com.github.javaparser.symbolsolver.reflectionmodel.MyModifier");
+        assertEquals(1, modifier.getAncestors().size());
+        assertEquals(
+                "java.lang.Enum<com.github.javaparser.symbolsolver.reflectionmodel.MyModifier>",
+                modifier.getAncestors().get(0).describe());
+    }
 }
