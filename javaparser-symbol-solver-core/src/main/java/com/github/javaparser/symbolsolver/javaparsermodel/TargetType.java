@@ -32,12 +32,17 @@ import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithArguments;
+import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
-import com.github.javaparser.resolution.MethodUsage;
+import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
+import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
@@ -58,9 +63,9 @@ public class TargetType {
 
     /**
      * @return the target type of the expression, or empty when the expression is not in an assignment context or an
-     *     invocation context (JLS §5.2, §5.3), or when its context is one of those not supported yet: the argument
-     *     of a constructor, a variable arity argument, the body of a lambda and a variable declared with
-     *     {@code var}
+     *     invocation context (JLS §5.2, §5.3), or when its context is one of those not supported yet: an argument
+     *     whose parameter depends on the inference made for the enclosing invocation, a variable arity argument,
+     *     the body of a lambda and a variable declared with {@code var}
      */
     Optional<ResolvedType> of(Expression expression) {
         Node parent = demandParentNode(expression);
@@ -73,6 +78,12 @@ public class TargetType {
         }
         if (parent instanceof MethodCallExpr) {
             return typeOfParameter((MethodCallExpr) parent, expression);
+        }
+        if (parent instanceof ObjectCreationExpr) {
+            return typeOfParameter((ObjectCreationExpr) parent, expression);
+        }
+        if (parent instanceof ExplicitConstructorInvocationStmt) {
+            return typeOfParameter((ExplicitConstructorInvocationStmt) parent, expression);
         }
         return inAssignmentContext(expression);
     }
@@ -136,10 +147,10 @@ public class TargetType {
     }
 
     /**
-     * The method call whose inference decides the type of this one: the call it is an argument of, or the call
-     * with a lambda argument that returns it.
+     * The invocation whose inference decides the type of this one: the one it is an argument of, or the one with
+     * a lambda argument that returns it.
      */
-    Optional<MethodCallExpr> enclosingInvocation(MethodCallExpr call) {
+    Optional<Expression> enclosingInvocation(Expression call) {
         Optional<Node> parent = parentOutsideParentheses(call);
         Optional<Node> argument = Optional.of(call);
         boolean isResultOfExpressionLambda = parent.filter(ExpressionStmt.class::isInstance)
@@ -158,9 +169,21 @@ public class TargetType {
         Optional<Node> lambdaOrCall = argument.flatMap(TargetType::outermostParentheses);
         return lambdaOrCall
                 .flatMap(Node::getParentNode)
-                .filter(MethodCallExpr.class::isInstance)
-                .map(MethodCallExpr.class::cast)
-                .filter(enclosing -> enclosing.getArguments().contains(lambdaOrCall.get()));
+                .filter(Expression.class::isInstance)
+                .map(Expression.class::cast)
+                .filter(TargetType::isInferredInvocation)
+                .filter(enclosing ->
+                        ((NodeWithArguments<?>) enclosing).getArguments().contains(lambdaOrCall.get()));
+    }
+
+    /**
+     * Whether the types of the expression come from the inference of an invocation (JLS §18.5.2): a method call,
+     * or an instance creation with the diamond.
+     */
+    public static boolean isInferredInvocation(Expression expression) {
+        return expression instanceof MethodCallExpr
+                || (expression instanceof ObjectCreationExpr
+                        && ((ObjectCreationExpr) expression).getType().isUsingDiamondOperator());
     }
 
     /** The node, or the outermost parenthesized expression that only contains it. */
@@ -196,17 +219,63 @@ public class TargetType {
         if (index < 0) {
             return Optional.empty();
         }
-        MethodUsage method = facade.solveMethodAsUsage(call);
-        ResolvedMethodDeclaration declaration = method.getDeclaration();
-        if (declaration.hasVariadicParameter() && index >= declaration.getNumberOfParams() - 1) {
+        SymbolReference<ResolvedMethodDeclaration> method = facade.solve(call, false);
+        if (!method.isSolved() || isVariableArityArgument(method.getCorrespondingDeclaration(), index)) {
             return Optional.empty();
         }
+        ResolvedMethodDeclaration declaration = method.getCorrespondingDeclaration();
         if (declaration.isGeneric()) {
             // the types of its parameters depend on the type arguments inferred for the invocation
-            return Optional.of(method.getParamType(index));
+            return Optional.of(facade.solveMethodAsUsage(call).getParamType(index))
+                    .filter(type -> !TypeHelper.mentionsAny(type, declaration.getTypeParameters()));
         }
         ResolvedType declaredType = declaration.getParam(index).getType();
         return Optional.of(declaration.isStatic() ? declaredType : asMemberOfReceiver(declaredType, declaration, call));
+    }
+
+    /** The type of the parameter that receives the argument, in the constructor that the expression invokes. */
+    private Optional<ResolvedType> typeOfParameter(ObjectCreationExpr creation, Expression argument) {
+        if (creation.getType().isUsingDiamondOperator()) {
+            // depends on the type arguments inferred for the enclosing expression
+            return Optional.empty();
+        }
+        return typeOfParameter(
+                facade.solve(creation), facade.convertToUsage(creation.getType()), indexOfArgument(creation, argument));
+    }
+
+    /** The type of the parameter that receives the argument, in the constructor of the class or of its superclass. */
+    private Optional<ResolvedType> typeOfParameter(ExplicitConstructorInvocationStmt invocation, Expression argument) {
+        ResolvedType instantiatedType = facade.getTypeOfThisIn(invocation);
+        if (!invocation.isThis()) {
+            Optional<ResolvedReferenceType> superclass = instantiatedType
+                    .asReferenceType()
+                    .getTypeDeclaration()
+                    .filter(ResolvedReferenceTypeDeclaration::isClass)
+                    .flatMap(declaration -> declaration.asClass().getSuperClass());
+            if (!superclass.isPresent()) {
+                return Optional.empty();
+            }
+            instantiatedType = superclass.get();
+        }
+        return typeOfParameter(facade.solve(invocation), instantiatedType, indexOfArgument(invocation, argument));
+    }
+
+    private static Optional<ResolvedType> typeOfParameter(
+            SymbolReference<ResolvedConstructorDeclaration> constructor, ResolvedType instantiatedType, int index) {
+        if (index < 0 || !constructor.isSolved()) {
+            return Optional.empty();
+        }
+        ResolvedConstructorDeclaration declaration = constructor.getCorrespondingDeclaration();
+        if (isVariableArityArgument(declaration, index)) {
+            return Optional.empty();
+        }
+        ResolvedType declaredType = declaration.getParam(index).getType();
+        return Optional.of(asMemberOf(declaredType, instantiatedType.asReferenceType()))
+                .filter(type -> !TypeHelper.mentionsAny(type, declaration.getTypeParameters()));
+    }
+
+    private static boolean isVariableArityArgument(ResolvedMethodLikeDeclaration method, int index) {
+        return method.hasVariadicParameter() && index >= method.getNumberOfParams() - 1;
     }
 
     /**
@@ -264,7 +333,7 @@ public class TargetType {
     }
 
     /** @return the position of the argument in the call, or -1 when the expression is the scope of the call */
-    private static int indexOfArgument(MethodCallExpr call, Expression argument) {
+    private static int indexOfArgument(NodeWithArguments<?> call, Expression argument) {
         for (int i = 0; i < call.getArguments().size(); i++) {
             if (call.getArgument(i) == argument) {
                 return i;

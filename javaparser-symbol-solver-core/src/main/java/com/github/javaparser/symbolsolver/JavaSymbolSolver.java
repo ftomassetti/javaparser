@@ -487,12 +487,25 @@ public class JavaSymbolSolver implements SymbolResolver {
 
     @Override
     public <T> T toResolvedType(Type javaparserType, Class<T> resultClass) {
-        ResolvedType resolvedType = JavaParserFacade.get(typeSolver).convertToUsage(javaparserType);
+        ResolvedType resolvedType = resolveType(javaparserType);
         if (resultClass.isInstance(resolvedType)) {
             return resultClass.cast(resolvedType);
         }
         throw new UnsupportedOperationException(
                 "Unable to get the resolved type of class " + resultClass.getSimpleName() + " from " + javaparserType);
+    }
+
+    private ResolvedType resolveType(Type type) {
+        boolean isDiamond =
+                type.isClassOrInterfaceType() && type.asClassOrInterfaceType().isUsingDiamondOperator();
+        if (isDiamond
+                && type.getParentNode()
+                        .filter(ObjectCreationExpr.class::isInstance)
+                        .isPresent()) {
+            // the type arguments are those inferred for the expression that creates the instance (JLS §15.9.3)
+            return calculateType((ObjectCreationExpr) type.getParentNode().get());
+        }
+        return JavaParserFacade.get(typeSolver).convertToUsage(type);
     }
 
     @Override

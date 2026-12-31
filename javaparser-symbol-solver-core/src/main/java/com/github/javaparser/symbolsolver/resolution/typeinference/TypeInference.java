@@ -22,16 +22,16 @@
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
 import com.github.javaparser.ast.DataKey;
-import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.nodeTypes.NodeWithArguments;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.resolution.MethodAmbiguityException;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedInterfaceDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
@@ -110,8 +110,8 @@ public class TypeInference {
      *     the return type.
      * @return the invocation types, or empty when the bounds cannot be resolved
      */
-    public Optional<Map<MethodCallExpr, InvocationType>> invocationTypes(
-            MethodCallExpr call,
+    public Optional<Map<Expression, InvocationType>> invocationTypes(
+            Expression call,
             Supplier<Optional<ResolvedType>> targetType,
             boolean withFunctionalArguments,
             boolean hasUnknownTargetType) {
@@ -127,13 +127,13 @@ public class TypeInference {
 
     /** One method call that takes part in an inference, with its types that mention inference variables. */
     private static class Site {
-        final MethodCallExpr call;
-        final ResolvedMethodDeclaration method;
+        final Expression call;
+        final ResolvedMethodLikeDeclaration method;
         final List<InferenceVariable> alphas;
         final List<ResolvedType> formalParameterTypes = new ArrayList<>();
         ResolvedType returnType;
 
-        Site(MethodCallExpr call, ResolvedMethodDeclaration method, List<InferenceVariable> alphas) {
+        Site(Expression call, ResolvedMethodLikeDeclaration method, List<InferenceVariable> alphas) {
             this.call = call;
             this.method = method;
             this.alphas = alphas;
@@ -159,8 +159,8 @@ public class TypeInference {
         private final Deque<FunctionalArgument> functionalArguments = new ArrayDeque<>();
         private BoundSet bounds = BoundSet.empty();
 
-        Optional<Map<MethodCallExpr, InvocationType>> run(
-                MethodCallExpr call,
+        Optional<Map<Expression, InvocationType>> run(
+                Expression call,
                 Supplier<Optional<ResolvedType>> targetTypeOfCall,
                 boolean withFunctionalArguments,
                 boolean hasUnknownTargetType) {
@@ -196,6 +196,7 @@ public class TypeInference {
             BoundSet boundsBeforeResolution = bounds;
             UnaryOperator<ResolvedType> undetermined = variable -> {
                 boolean isUndetermined = hasUnknownTargetType
+                        && !targetType.isPresent()
                         && variable.isInferenceVariable()
                         && !boundsBeforeResolution.isDetermined((InferenceVariable) variable);
                 return isUndetermined
@@ -205,7 +206,7 @@ public class TypeInference {
             List<InferenceVariable> all = new ArrayList<>();
             sites.forEach(site -> all.addAll(site.alphas));
             return bounds.resolve(all, typeSolver).map(resolved -> {
-                Map<MethodCallExpr, InvocationType> types = new LinkedHashMap<>();
+                Map<Expression, InvocationType> types = new LinkedHashMap<>();
                 for (Site site : sites) {
                     types.put(
                             site.call,
@@ -247,7 +248,16 @@ public class TypeInference {
             bounds = bounds.incorporate(boundsOfTypeParameters, typeSolver);
         }
 
-        /** Adds a call: the bounds of its type parameters, and the constraints that its arguments imply. */
+        /**
+         * Adds a method call or an instance creation with the diamond: the bounds of its type parameters, and the
+         * constraints that its arguments imply.
+         */
+        private Optional<Site> add(Expression invocation) {
+            return invocation instanceof MethodCallExpr
+                    ? add((MethodCallExpr) invocation)
+                    : add((ObjectCreationExpr) invocation);
+        }
+
         private Optional<Site> add(MethodCallExpr call) {
             SymbolReference<ResolvedMethodDeclaration> solved = facade.solve(call, false);
             if (!solved.isSolved()) {
@@ -258,7 +268,6 @@ public class TypeInference {
             List<ResolvedTypeParameterDeclaration> Ps =
                     inferTypeArguments ? method.getTypeParameters() : Collections.emptyList();
             Site site = new Site(call, method, InferenceVariable.instantiate(Ps));
-            sites.add(site);
             boolean isMemberOfGenericType = !method.isStatic()
                     && !method.declaringType().getTypeParameters().isEmpty();
             Optional<ResolvedReferenceType> receiver = isMemberOfGenericType
@@ -276,15 +285,58 @@ public class TypeInference {
                     inferTypeArguments ? theta : type -> theta.apply(withExplicitTypeArguments(type, method, call));
             declare(Ps, site.alphas, theta, typeParameter -> appearInThrowsClause(typeParameter, method));
             site.returnType = thetaAndTypeArguments.apply(method.getReturnType());
-            List<Expression> arguments = call.getArguments();
-            List<ResolvedType> Fs = formalParameterTypes(method, arguments.size(), isVariableArity(method, arguments))
-                    .orElseThrow(() -> new UnsolvedSymbolException(call.getNameAsString()));
+            constrainArguments(site, call.getArguments(), thetaAndTypeArguments, call.getNameAsString());
+            return Optional.of(site);
+        }
+
+        /**
+         * An instance creation with the diamond (§15.9.3): the constructor is taken as a generic method whose type
+         * parameters are those of the class followed by those of the constructor, and whose return type is the
+         * class type.
+         */
+        private Optional<Site> add(ObjectCreationExpr creation) {
+            Optional<ResolvedConstructorDeclaration> constructor = constructorInvokedBy(creation);
+            Optional<ResolvedReferenceTypeDeclaration> created =
+                    facade.convertToUsage(creation.getType()).asReferenceType().getTypeDeclaration();
+            if (!constructor.isPresent() || !created.isPresent()) {
+                return Optional.empty();
+            }
+            List<ResolvedTypeParameterDeclaration> Ps =
+                    new ArrayList<>(created.get().getTypeParameters());
+            Ps.addAll(constructor.get().getTypeParameters());
+            Site site = new Site(creation, constructor.get(), InferenceVariable.instantiate(Ps));
+            UnaryOperator<ResolvedType> theta = type ->
+                    TypeHelper.replaceVariables(type, variable -> inferenceVariableOf(variable, Ps, site.alphas));
+            declare(Ps, site.alphas, theta, typeParameter -> appearInThrowsClause(typeParameter, constructor.get()));
+            site.returnType = theta.apply(ReferenceTypeImpl.undeterminedParameters(created.get()));
+            constrainArguments(site, creation.getArguments(), theta, creation.getTypeAsString());
+            return Optional.of(site);
+        }
+
+        private Optional<ResolvedConstructorDeclaration> constructorInvokedBy(ObjectCreationExpr creation) {
+            try {
+                SymbolReference<ResolvedConstructorDeclaration> constructor = facade.solve(creation);
+                return constructor.isSolved()
+                        ? Optional.of(constructor.getCorrespondingDeclaration())
+                        : Optional.empty();
+            } catch (UnsolvedSymbolException | UnsupportedOperationException | MethodAmbiguityException e) {
+                // an argument has no type, or the choice is ambiguous: the class is known even so
+                return Optional.empty();
+            }
+        }
+
+        /** ‹argument → Fθ› for each argument of the invocation (§18.5.1) */
+        private void constrainArguments(
+                Site site, List<Expression> arguments, UnaryOperator<ResolvedType> theta, String name) {
+            sites.add(site);
+            List<ResolvedType> Fs = formalParameterTypes(
+                            site.method, arguments.size(), isVariableArity(site.method, arguments))
+                    .orElseThrow(() -> new UnsolvedSymbolException(name));
             for (int i = 0; i < arguments.size(); i++) {
-                ResolvedType F = thetaAndTypeArguments.apply(Fs.get(i));
+                ResolvedType F = theta.apply(Fs.get(i));
                 site.formalParameterTypes.add(F);
                 constrain(arguments.get(i), F);
             }
-            return Optional.of(site);
         }
 
         /** ‹expression → T› (§18.2.1) */
@@ -300,7 +352,7 @@ public class TypeInference {
                 constrain(((ConditionalExpr) e).getElseExpr(), T);
                 return;
             }
-            Optional<Site> nested = e instanceof MethodCallExpr ? add((MethodCallExpr) e) : Optional.empty();
+            Optional<Site> nested = TargetType.isInferredInvocation(e) ? add(e) : Optional.empty();
             ResolvedType S = nested.isPresent() ? nested.get().returnType : facade.getType(e);
             if (!S.isVoid()) {
                 bounds = incorporated(new TypeCompatibleWithType(typeSolver, capture(S), T));
@@ -495,7 +547,7 @@ public class TypeInference {
         }
 
         /** Whether the arguments are passed by variable arity invocation (§15.12.2.4). */
-        private boolean isVariableArity(ResolvedMethodDeclaration method, List<Expression> arguments) {
+        private boolean isVariableArity(ResolvedMethodLikeDeclaration method, List<Expression> arguments) {
             if (!method.hasVariadicParameter()) {
                 return false;
             }
@@ -514,17 +566,6 @@ public class TypeInference {
     /** A constructor reference says what it gives without the types of its parameters. */
     private static boolean isConstructorReference(Expression expression) {
         return expression instanceof MethodReferenceExpr && ((MethodReferenceExpr) expression).isConstructorReference();
-    }
-
-    private static boolean isArgumentOfInvocation(Expression expression) {
-        Optional<Node> parent = expression.getParentNode();
-        if (parent.filter(EnclosedExpr.class::isInstance).isPresent()) {
-            return isArgumentOfInvocation((Expression) parent.get());
-        }
-        return parent.filter(NodeWithArguments.class::isInstance)
-                .filter(invocation ->
-                        ((NodeWithArguments<?>) invocation).getArguments().contains(expression))
-                .isPresent();
     }
 
     private static Expression withoutParentheses(Expression expression) {
@@ -582,9 +623,7 @@ public class TypeInference {
         if (type.isTypeVariable()) {
             ResolvedTypeParameterDeclaration typeParameter = type.asTypeParameter();
             for (int i = 0; i < Ps.size(); i++) {
-                boolean isSameTypeParameter = Ps.get(i).getName().equals(typeParameter.getName())
-                        && Ps.get(i).declaredOnMethod() == typeParameter.declaredOnMethod();
-                if (isSameTypeParameter) {
+                if (isSameTypeParameter(Ps.get(i), typeParameter)) {
                     return alphas.get(i);
                 }
             }
@@ -593,12 +632,24 @@ public class TypeInference {
     }
 
     /**
+     * Whether the two are the same type parameter. A type parameter of a constructor can have the name of one of the
+     * class, and shadows it.
+     */
+    private static boolean isSameTypeParameter(
+            ResolvedTypeParameterDeclaration first, ResolvedTypeParameterDeclaration second) {
+        return first.getName().equals(second.getName())
+                && first.declaredOnType() == second.declaredOnType()
+                && (!first.declaredOnType()
+                        || first.getContainerQualifiedName().equals(second.getContainerQualifiedName()));
+    }
+
+    /**
      * The types of the formal parameters that receive n arguments: F1, ..., Fn, or for a variable arity
      * invocation the first n variable arity parameter types (§15.12.2.4). Empty when the method cannot be invoked
      * with n arguments in this way.
      */
     private static Optional<List<ResolvedType>> formalParameterTypes(
-            ResolvedMethodDeclaration method, int n, boolean variableArity) {
+            ResolvedMethodLikeDeclaration method, int n, boolean variableArity) {
         int declared = method.getNumberOfParams();
         if (variableArity ? !method.hasVariadicParameter() || n < declared - 1 : n != declared) {
             return Optional.empty();
@@ -1185,7 +1236,7 @@ public class TypeInference {
     }
 
     private boolean appearInThrowsClause(
-            ResolvedTypeParameterDeclaration p, ResolvedMethodDeclaration methodDeclaration) {
+            ResolvedTypeParameterDeclaration p, ResolvedMethodLikeDeclaration methodDeclaration) {
         for (ResolvedType thrownType : methodDeclaration.getSpecifiedExceptions()) {
             if (thrownType.isTypeVariable()
                     && thrownType.asTypeVariable().asTypeParameter().equals(p)) {
