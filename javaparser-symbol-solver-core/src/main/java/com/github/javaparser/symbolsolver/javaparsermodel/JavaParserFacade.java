@@ -199,7 +199,10 @@ public class JavaParserFacade {
 
         // Determine which constructor is referred to, and return it.
         SymbolReference<ResolvedConstructorDeclaration> res = ConstructorResolutionLogic.findMostApplicable(
-                ((ResolvedClassDeclaration) typeDecl).getConstructors(), argumentTypes, typeSolver);
+                AccessControl.accessibleConstructors(
+                        ((ResolvedClassDeclaration) typeDecl).getConstructors(), explicitConstructorInvocationStmt),
+                argumentTypes,
+                typeSolver);
         for (LambdaArgumentTypePlaceholder placeholder : placeholders) {
             placeholder.setMethod(res);
         }
@@ -254,8 +257,10 @@ public class JavaParserFacade {
         if (typeDecl == null) {
             return unsolved();
         }
-        SymbolReference<ResolvedConstructorDeclaration> res =
-                ConstructorResolutionLogic.findMostApplicable(typeDecl.getConstructors(), argumentTypes, typeSolver);
+        SymbolReference<ResolvedConstructorDeclaration> res = ConstructorResolutionLogic.findMostApplicable(
+                AccessControl.accessibleConstructors(typeDecl.getConstructors(), objectCreationExpr),
+                argumentTypes,
+                typeSolver);
         for (LambdaArgumentTypePlaceholder placeholder : placeholders) {
             placeholder.setMethod(res);
         }

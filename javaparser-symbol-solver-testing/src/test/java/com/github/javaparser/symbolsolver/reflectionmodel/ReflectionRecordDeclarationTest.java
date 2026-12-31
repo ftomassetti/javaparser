@@ -376,7 +376,7 @@ class ReflectionRecordDeclarationTest extends AbstractSymbolResolutionTest {
                 .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_16);
 
         JavaParser javaParser = new JavaParser(configuration);
-        ParseResult<CompilationUnit> cu = javaParser.parse("import box.GenericBox;\n"
+        ParseResult<CompilationUnit> cu = javaParser.parse("package box;\n"
                 + "class Test {\n"
                 + "  public static void main(String[] args) {\n"
                 + "    GenericBox<Integer> box = new GenericBox<>(2);\n"
