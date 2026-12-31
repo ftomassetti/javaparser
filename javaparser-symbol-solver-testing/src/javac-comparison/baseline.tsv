@@ -101,8 +101,8 @@ guava	TYPE	ClassOrInterfaceType	ok	50097
 guava	TYPE	ClassOrInterfaceType	unsolved	1
 guava	TYPE	ClassOrInterfaceType	wrong	775
 guava	TYPE	ConditionalExpr	exception	2
-guava	TYPE	ConditionalExpr	ok	707
-guava	TYPE	ConditionalExpr	wrong	4
+guava	TYPE	ConditionalExpr	ok	708
+guava	TYPE	ConditionalExpr	wrong	3
 guava	TYPE	DoubleLiteralExpr	ok	106
 guava	TYPE	EnclosedExpr	ok	1547
 guava	TYPE	FieldAccessExpr	n/a	40
