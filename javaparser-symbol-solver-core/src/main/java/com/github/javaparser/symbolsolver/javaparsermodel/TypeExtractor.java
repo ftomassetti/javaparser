@@ -125,9 +125,29 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         return res;
     }
 
+    /**
+     * An array initializer has no type of its own: it has the type of the array it initializes (JLS §10.6), which
+     * is the type of the variable, the type of the array creation expression or, for a nested initializer, the
+     * component type of the enclosing one.
+     */
     @Override
     public ResolvedType visit(ArrayInitializerExpr node, Boolean solveLambdas) {
-        throw new UnsupportedOperationException(node.getClass().getCanonicalName());
+        Node parent = demandParentNode(node);
+        if (parent instanceof VariableDeclarator) {
+            return facade.convertToUsage(((VariableDeclarator) parent).getType());
+        }
+        if (parent instanceof ArrayCreationExpr) {
+            return parent.accept(this, solveLambdas);
+        }
+        if (parent instanceof ArrayInitializerExpr) {
+            ResolvedType typeOfEnclosingInitializer = parent.accept(this, solveLambdas);
+            if (typeOfEnclosingInitializer.isArray()) {
+                return typeOfEnclosingInitializer.asArrayType().getComponentType();
+            }
+        }
+        // the value of an annotation element
+        throw new UnsupportedOperationException(
+                "Array initializer in " + parent.getClass().getCanonicalName());
     }
 
     @Override
