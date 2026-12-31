@@ -241,6 +241,15 @@ public interface ResolvedType {
         return this;
     }
 
+    /**
+     * Capture conversion (JLS §5.1.10): the type of an expression whose declared type is this one. Only a
+     * parameterized type with wildcards among its type arguments changes, by having each of them replaced by a
+     * {@link ResolvedCapturedType}. The conversion is not applied recursively to the type arguments.
+     */
+    default ResolvedType capture() {
+        return this;
+    }
+
     default String toDescriptor() {
         return "";
     }
