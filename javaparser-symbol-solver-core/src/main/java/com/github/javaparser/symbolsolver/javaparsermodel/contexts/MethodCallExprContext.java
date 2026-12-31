@@ -431,7 +431,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
             if (ref.isConstructorReference()) {
                 // Constructor reference X::new always returns the constructed type X
                 try {
-                    actualReturnType = ref.getScope().calculateResolvedType();
+                    actualReturnType = JavaParserFacade.get(typeSolver).getTypeToSearch(ref);
                 } catch (Exception e) {
                     // Unable to resolve the constructed type — skip this argument
                 }

@@ -57,6 +57,7 @@ import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
+import com.github.javaparser.resolution.types.ResolvedVoidType;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ReferenceConditionalExprHandler;
@@ -515,17 +516,10 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             String nameWithScope = classOrInterfaceType.getNameWithScope();
 
             // JLS 15.13 - ReferenceType :: [TypeArguments] Identifier
-            SymbolReference<ResolvedTypeDeclaration> typeDeclarationSymbolReference = JavaParserFactory.getContext(
-                            classOrInterfaceType, typeSolver)
-                    .solveType(nameWithScope);
-            if (typeDeclarationSymbolReference.isSolved()) {
-                ResolvedTypeDeclaration solvedDeclaration =
-                        typeDeclarationSymbolReference.getCorrespondingDeclaration();
-                if (solvedDeclaration.isTypeParameter()) {
-                    // JLS 15.13 - ReferenceType may be a TypeVariable, e.g. T::compareTo
-                    return new ResolvedTypeVariable(solvedDeclaration.asTypeParameter());
-                }
-                return new ReferenceTypeImpl(solvedDeclaration.asReferenceType());
+            // The type can be a type variable, as in T::compareTo, and without type arguments it is a raw type
+            Context context = JavaParserFactory.getContext(classOrInterfaceType, typeSolver);
+            if (context.solveType(nameWithScope).isSolved()) {
+                return facade.convertToUsage(classOrInterfaceType, context);
             }
 
             // JLS 15.13 - ExpressionName :: [TypeArguments] Identifier

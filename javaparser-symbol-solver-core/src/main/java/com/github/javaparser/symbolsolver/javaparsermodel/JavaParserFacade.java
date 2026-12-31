@@ -653,12 +653,29 @@ public class JavaParserFacade {
                         .isSolved();
     }
 
+    /**
+     * The type to search for the method or constructor that a method reference denotes. The type arguments of a raw
+     * type, as in {@code ArrayList::new}, are inferred (JLS §15.13.1): until then its type parameters stand for them.
+     */
+    public ResolvedType getTypeToSearch(MethodReferenceExpr methodReference) {
+        ResolvedType type = getType(methodReference.getScope());
+        if (methodReference.getScope().isTypeExpr()
+                && type.isReferenceType()
+                && type.asReferenceType().isRawType()) {
+            return type.asReferenceType()
+                    .getTypeDeclaration()
+                    .<ResolvedType>map(ReferenceTypeImpl::new)
+                    .orElse(type);
+        }
+        return type;
+    }
+
     public MethodUsage toMethodUsage(MethodReferenceExpr methodReferenceExpr, List<ResolvedType> paramTypes) {
         // JLS §15.13.1: "A method reference expression consists of a ReferenceType or Primary,
         // followed by :: and a method name."
         // We need to evaluate the scope to determine what we're referencing.
         Expression scope = methodReferenceExpr.getScope();
-        ResolvedType typeOfScope = getType(scope);
+        ResolvedType typeOfScope = getTypeToSearch(methodReferenceExpr);
 
         // MethodReference:
         //   ExpressionName :: [TypeArguments] Identifier
