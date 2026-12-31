@@ -32,6 +32,7 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.SuperExpr;
 import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.stmt.SwitchStmt;
 import com.github.javaparser.resolution.Navigator;
@@ -226,5 +227,51 @@ class EnumResolutionTest extends AbstractResolutionTest {
         final ResolvedType resolvedType = methodCallExpr.calculateResolvedType();
         assertEquals("ClassTest.SecurityPolicyScopedTemplatesKeys[]", resolvedType.describe());
         assertTrue(rd.isStatic());
+    }
+
+    private static final String ENUM_WITH_SUPER = "enum Format {\n"
+            + "    UPPER {\n"
+            + "        @Override String convert(String s) { return super.convert(s).toUpperCase(); }\n"
+            + "        class Nested { String m() { return super.toString(); } }\n"
+            + "    };\n"
+            + "    String convert(String s) { return s; }\n"
+            + "    @Override public String toString() { return super.toString(); }\n"
+            + "}";
+
+    /** The first super of the code that is in a method with the given name. */
+    private static SuperExpr superExprIn(String code, String nameOfMethod) {
+        StaticJavaParser.getParserConfiguration().setSymbolResolver(new JavaSymbolSolver(new ReflectionTypeSolver()));
+        CompilationUnit cu = StaticJavaParser.parse(code);
+        return cu.findFirst(SuperExpr.class, superExpr -> superExpr
+                        .findAncestor(MethodDeclaration.class)
+                        .filter(method -> method.getNameAsString().equals(nameOfMethod))
+                        .isPresent())
+                .get();
+    }
+
+    @Test
+    void superInTheBodyOfAnEnumConstantIsTheEnum() {
+        SuperExpr superExpr = superExprIn(ENUM_WITH_SUPER, "convert");
+
+        assertEquals("Format", superExpr.calculateResolvedType().describe());
+        MethodCallExpr call = (MethodCallExpr) superExpr.getParentNode().get();
+        assertEquals("Format.convert(java.lang.String)", call.resolve().getQualifiedSignature());
+        assertEquals("java.lang.String", call.calculateResolvedType().describe());
+    }
+
+    @Test
+    void superInAnEnumIsJavaLangEnum() {
+        SuperExpr superExpr = superExprIn(ENUM_WITH_SUPER, "toString");
+
+        assertEquals("java.lang.Enum<Format>", superExpr.calculateResolvedType().describe());
+        MethodCallExpr call = (MethodCallExpr) superExpr.getParentNode().get();
+        assertEquals("java.lang.Enum.toString()", call.resolve().getQualifiedSignature());
+    }
+
+    @Test
+    void superInAClassDeclaredInTheBodyOfAnEnumConstantIsTheSuperclassOfThatClass() {
+        SuperExpr superExpr = superExprIn(ENUM_WITH_SUPER, "m");
+
+        assertEquals("java.lang.Object", superExpr.calculateResolvedType().describe());
     }
 }
