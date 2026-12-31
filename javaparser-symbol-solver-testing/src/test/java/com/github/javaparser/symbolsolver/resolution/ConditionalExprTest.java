@@ -40,21 +40,24 @@ class ConditionalExprTest extends AbstractResolutionTest {
         StaticJavaParser.setConfiguration(config);
     }
 
+    // The variables of the tests below are declared with var, so that the conditional expression has no target
+    // type and its type is computed from its operands
+
     @Test
     void test_if_operands_have_the_same_type() {
-        String code = "class A { public void m() { Object o = true ? null : null;}}";
+        String code = "class A { public void m() { var o = true ? null : null;}}";
         ResolvedType rt1 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
         assertEquals("null", rt1.describe());
-        code = "class A { public void m() { Object o = true ? \"\" : \"\";}}";
+        code = "class A { public void m() { var o = true ? \"\" : \"\";}}";
         ResolvedType rt2 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
         assertEquals("java.lang.String", rt2.describe());
-        code = "class A { public void m() { Object o = true ? new A() : new A();}}";
+        code = "class A { public void m() { var o = true ? new A() : new A();}}";
         ResolvedType rt3 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
@@ -64,13 +67,13 @@ class ConditionalExprTest extends AbstractResolutionTest {
 
     @Test
     void test_null_operand_in_conditional_expression() {
-        String code = "class A { public void m() { Object o = true ? \"\" : null;}}";
+        String code = "class A { public void m() { var o = true ? \"\" : null;}}";
         ResolvedType rt1 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
         assertEquals("java.lang.String", rt1.describe());
-        code = "class A { public void m() { Object o = true ? null : \"\";}}";
+        code = "class A { public void m() { var o = true ? null : \"\";}}";
         ResolvedType rt2 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
@@ -221,13 +224,13 @@ class ConditionalExprTest extends AbstractResolutionTest {
         // conversion to S2. The type of the conditional expression is the result of applying capture conversion
         // (§5.1.10) to lub(T1, T2).
         code =
-                "class A { public void m() { java.util.List list = true ? java.util.Collections.emptyList() : java.util.Collections.emptyList();}}";
+                "class A { public void m() { var list = true ? java.util.Collections.emptyList() : java.util.Collections.emptyList();}}";
         ResolvedType rt2 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
         assertEquals("java.util.List<T>", rt2.describe());
-        code = "class A { public void m() { Class clazz = true ?  String.class : StringBuilder.class;}}";
+        code = "class A { public void m() { var clazz = true ?  String.class : StringBuilder.class;}}";
         ResolvedType rt5 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
@@ -246,7 +249,7 @@ class ConditionalExprTest extends AbstractResolutionTest {
         // require that type variable T in the returned type of this method call java.util.Collections.emptyList()
         // can be translated into String type
         String code =
-                "class A { public void m() { java.util.List list = true ? new java.util.ArrayList<String>() : java.util.Collections.emptyList();}}";
+                "class A { public void m() { var list = true ? new java.util.ArrayList<String>() : java.util.Collections.emptyList();}}";
         ResolvedType rt3 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
@@ -254,11 +257,76 @@ class ConditionalExprTest extends AbstractResolutionTest {
         assertEquals("java.util.List<java.lang.String>", rt3.describe());
 
         code =
-                "class A { public void m() { java.util.List list = true ?  java.util.Collections.emptyList() : new java.util.ArrayList<String>();}}";
+                "class A { public void m() { var list = true ?  java.util.Collections.emptyList() : new java.util.ArrayList<String>();}}";
         ResolvedType rt4 = StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)
                 .get()
                 .calculateResolvedType();
         assertEquals("java.util.List<java.lang.String>", rt4.describe());
+    }
+
+    @Test
+    void aReferenceConditionalInAnAssignmentContextHasItsTargetType() {
+        // JLS 15.25.3: the type of a poly reference conditional expression is its target type
+        assertEquals(
+                "java.lang.reflect.Type",
+                typeOfConditional("class A { java.lang.reflect.Type m(Class<?> c) {"
+                        + " return c.isArray() ? c.getComponentType() : null; } }"));
+        assertEquals(
+                "java.lang.Object",
+                typeOfConditional("class A { void m(boolean b, Integer i, String s) { Object o = b ? i : s; } }"));
+        assertEquals(
+                "java.lang.CharSequence",
+                typeOfConditional(
+                        "class A { CharSequence f; void m(boolean b, StringBuilder i, String s) { f = (b ? i : s); } }"));
+    }
+
+    @Test
+    void aReferenceConditionalInAnInvocationContextHasTheTypeOfTheParameter() {
+        assertEquals(
+                "java.lang.Object",
+                typeOfConditional("class A { void take(Object o) { }"
+                        + " void m(boolean b, StringBuilder i, StringBuffer l) { take(b ? i : l); } }"));
+        assertEquals(
+                "java.util.List<java.lang.String>",
+                typeOfConditional("import java.util.*; class A<T> { void take(List<T> c) { }"
+                        + " void m(boolean b, A<String> a, ArrayList<String> i, LinkedList<String> s) {"
+                        + " a.take(b ? i : s); } }"));
+        // without capture conversion the type of the parameter is the wildcard itself
+        assertEquals(
+                "? super T",
+                typeOfConditional("import java.util.*; import java.util.function.*; class A {"
+                        + " <T> void m(boolean b, Consumer<? super T> consumer, Iterator<? extends T> it, T t) {"
+                        + " consumer.accept(b ? it.next() : t); } }"));
+    }
+
+    @Test
+    void aReferenceConditionalInAnotherContextHasTheLeastUpperBoundOfItsOperands() {
+        assertEquals(
+                "java.lang.AbstractStringBuilder",
+                typeOfConditional(
+                        "class A { void m(boolean b, StringBuilder i, StringBuffer s) { (b ? i : s).length(); } }"));
+        assertEquals(
+                "java.lang.AbstractStringBuilder",
+                typeOfConditional(
+                        "class A { void m(boolean b, StringBuilder i, StringBuffer s) { var v = b ? i : s; } }"));
+    }
+
+    @Test
+    void theLeastUpperBoundOfAWildcardIsTheOneOfItsBound() {
+        // the conditional is the body of a lambda, where it has no target type yet
+        assertEquals(
+                "T",
+                typeOfConditional("import java.util.*; import java.util.function.*; class A {"
+                        + " <T> void m(boolean b, List<? extends T> list, T t) {"
+                        + " Supplier<Object> s = () -> b ? list.get(0) : t; } }"));
+    }
+
+    private static String typeOfConditional(String code) {
+        return StaticJavaParser.parse(code)
+                .findFirst(ConditionalExpr.class)
+                .get()
+                .calculateResolvedType()
+                .describe();
     }
 }
