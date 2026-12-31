@@ -35,6 +35,7 @@ import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ForEachStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
@@ -997,7 +998,33 @@ public class JavaParserFacade {
      * @return The type resolved.
      */
     public ResolvedType convertToUsage(Type type) {
-        return convertToUsage(type, JavaParserFactory.getContext(type, typeSolver));
+        Context context = JavaParserFactory.getContext(type, typeSolver);
+        if (isExpressionNameOfMethodReference(type, context)) {
+            return getType(demandParentNode(type));
+        }
+        return convertToUsage(type, context);
+    }
+
+    /**
+     * In {@code list::size} the parser cannot know that {@code list} is a variable, and it gives it the nodes of
+     * a type (JLS 15.13: both {@code ExpressionName :: Identifier} and {@code ReferenceType :: Identifier}).
+     *
+     * @return true if the type is the left part of a method reference and it is not the name of a type
+     */
+    private boolean isExpressionNameOfMethodReference(Type type, Context context) {
+        if (!(type instanceof ClassOrInterfaceType)) {
+            return false;
+        }
+        Optional<Node> parent = type.getParentNode();
+        if (!parent.isPresent() || !(parent.get() instanceof TypeExpr)) {
+            return false;
+        }
+        Optional<Node> grandParent = parent.get().getParentNode();
+        if (!grandParent.isPresent() || !(grandParent.get() instanceof MethodReferenceExpr)) {
+            return false;
+        }
+        return !context.solveType(((ClassOrInterfaceType) type).getNameWithScope())
+                .isSolved();
     }
 
     private Optional<ForEachStmt> forEachStmtWithVariableDeclarator(VariableDeclarator variableDeclarator) {

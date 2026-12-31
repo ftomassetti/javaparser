@@ -24,8 +24,7 @@ commons-lang	TYPE	CastExpr	ok	527
 commons-lang	TYPE	CharLiteralExpr	ok	606
 commons-lang	TYPE	ClassExpr	ok	63
 commons-lang	TYPE	ClassOrInterfaceType	n/a	15
-commons-lang	TYPE	ClassOrInterfaceType	ok	11025
-commons-lang	TYPE	ClassOrInterfaceType	unsolved	19
+commons-lang	TYPE	ClassOrInterfaceType	ok	11044
 commons-lang	TYPE	ClassOrInterfaceType	wrong	141
 commons-lang	TYPE	ConditionalExpr	exception	2
 commons-lang	TYPE	ConditionalExpr	ok	316
@@ -104,8 +103,8 @@ guava	TYPE	ClassExpr	ok	132
 guava	TYPE	ClassExpr	unsolved	5
 guava	TYPE	ClassExpr	wrong	22
 guava	TYPE	ClassOrInterfaceType	n/a	124
-guava	TYPE	ClassOrInterfaceType	ok	50038
-guava	TYPE	ClassOrInterfaceType	unsolved	60
+guava	TYPE	ClassOrInterfaceType	ok	50056
+guava	TYPE	ClassOrInterfaceType	unsolved	42
 guava	TYPE	ClassOrInterfaceType	wrong	775
 guava	TYPE	ConditionalExpr	exception	2
 guava	TYPE	ConditionalExpr	ok	707
@@ -187,8 +186,7 @@ jool	TYPE	BooleanLiteralExpr	ok	221
 jool	TYPE	CastExpr	ok	247
 jool	TYPE	CharLiteralExpr	ok	1
 jool	TYPE	ClassExpr	ok	1
-jool	TYPE	ClassOrInterfaceType	ok	45266
-jool	TYPE	ClassOrInterfaceType	unsolved	57
+jool	TYPE	ClassOrInterfaceType	ok	45323
 jool	TYPE	ClassOrInterfaceType	wrong	805
 jool	TYPE	ConditionalExpr	exception	7
 jool	TYPE	ConditionalExpr	ok	317
