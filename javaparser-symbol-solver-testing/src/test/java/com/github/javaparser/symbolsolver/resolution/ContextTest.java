@@ -383,7 +383,8 @@ class ContextTest extends AbstractSymbolResolutionTest {
         MethodUsage methodUsage = JavaParserFacade.get(typeSolver).solveMethodAsUsage(call);
 
         assertEquals("genericMethodWithDoubleTypedReturnType", methodUsage.getName());
-        assertEquals("java.util.Map<T, V>", methodUsage.returnType().describe());
+        // the method is a member of the raw type GenericClass: its return type is erased (JLS 4.8)
+        assertEquals("java.util.Map", methodUsage.returnType().describe());
     }
 
     @Test
@@ -399,8 +400,8 @@ class ContextTest extends AbstractSymbolResolutionTest {
         MethodUsage methodUsage = JavaParserFacade.get(typeSolver).solveMethodAsUsage(call);
 
         assertEquals("genericMethodWithNestedReturnType", methodUsage.getName());
-        assertEquals(
-                "java.util.List<java.util.List<T>>", methodUsage.returnType().describe());
+        // the method is a member of the raw type GenericClass: its return type is erased (JLS 4.8)
+        assertEquals("java.util.List", methodUsage.returnType().describe());
     }
 
     @Test

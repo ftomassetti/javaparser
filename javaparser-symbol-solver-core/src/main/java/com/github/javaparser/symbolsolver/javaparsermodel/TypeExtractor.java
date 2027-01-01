@@ -432,15 +432,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
     @Override
     public ResolvedType visit(MethodCallExpr node, Boolean solveLambdas) {
         // the type of the invocation is its return type after capture conversion (JLS §15.12.3)
-        Optional<InvocationType> invocationType = invocationType(node, solveLambdas);
-        if (invocationType.isPresent()) {
-            ResolvedMethodDeclaration method =
-                    (ResolvedMethodDeclaration) invocationType.get().getMethod();
-            return facade.returnTypeGivenByTheCall(node, method)
-                    .orElse(invocationType.get().getReturnType())
-                    .capture();
-        }
-        return facade.solveMethodAsUsage(node).returnType().capture();
+        return facade.solveMethodAsUsage(node, solveLambdas).returnType().capture();
     }
 
     /** Marks a method call while the inference that starts from it is running. */
@@ -485,7 +477,10 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         } finally {
             root.removeData(INFERENCE_IN_PROGRESS);
         }
-        return call.findData(InvocationType.OF_CALL).orElse(Optional.empty());
+        // A call that is the body of a lambda whose function type returns void is not part of that inference
+        return call.containsData(InvocationType.OF_CALL)
+                ? call.getData(InvocationType.OF_CALL)
+                : invocationTypeAlone(call);
     }
 
     /** The invocation type of a call without its context and without its lambda arguments. */

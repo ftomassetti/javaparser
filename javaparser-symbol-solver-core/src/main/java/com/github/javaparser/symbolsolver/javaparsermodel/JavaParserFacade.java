@@ -52,6 +52,7 @@ import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayClon
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
+import com.github.javaparser.symbolsolver.resolution.typeinference.InvocationType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.MethodChoice;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.github.javaparser.utils.Log;
@@ -891,32 +892,27 @@ public class JavaParserFacade {
         return convertToUsage(type, context);
     }
 
+    /**
+     * The method that the call invokes, with the types of its parameters and its return type in this invocation
+     * (JLS §15.12.2.6).
+     *
+     * @throws UnsolvedSymbolException when the method is not found, or when its type arguments cannot be inferred
+     */
     public MethodUsage solveMethodAsUsage(MethodCallExpr call) {
-        List<ResolvedType> params = new ArrayList<>();
-        if (call.getArguments() != null) {
-            for (Expression param : call.getArguments()) {
-                // getTypeConcrete(Node node, boolean solveLambdas)
-                try {
-                    params.add(getType(param, false));
-                } catch (Exception e) {
-                    throw failureHandler.handle(
-                            e,
-                            String.format("Error calculating the type of parameter %s of method call %s", param, call));
-                }
-                // params.add(getTypeConcrete(param, false));
-            }
-        }
-        Context context = JavaParserFactory.getContext(call, typeSolver);
-        Optional<MethodUsage> methodUsage =
-                context.solveMethodAsUsage(call.getName().getId(), params);
-        if (!methodUsage.isPresent()) {
-            throw new UnsolvedSymbolException("Method '" + call.getName() + "' cannot be resolved in context " + call
-                    + " (line: " + call.getRange().map(r -> "" + r.begin.line).orElse("??") + ") " + context
-                    + ". Parameter types: " + params);
-        }
-        return returnTypeGivenByTheCall(call, methodUsage.get().getDeclaration())
-                .map(methodUsage.get()::replaceReturnType)
-                .orElse(methodUsage.get());
+        return solveMethodAsUsage(call, true);
+    }
+
+    MethodUsage solveMethodAsUsage(MethodCallExpr call, boolean solveLambdas) {
+        InvocationType invocation = typeExtractor
+                .invocationType(call, solveLambdas)
+                .orElseThrow(() -> new UnsolvedSymbolException("Method '" + call.getName()
+                        + "' cannot be resolved in context " + call + " (line: "
+                        + call.getRange().map(range -> "" + range.begin.line).orElse("??") + ")"));
+        ResolvedMethodDeclaration method = (ResolvedMethodDeclaration) invocation.getMethod();
+        return new MethodUsage(
+                method,
+                invocation.getParameterTypes(),
+                returnTypeGivenByTheCall(call, method).orElse(invocation.getReturnType()));
     }
 
     /**
