@@ -21,8 +21,11 @@
 
 package com.github.javaparser.ast.expr;
 
+import static com.github.javaparser.StaticJavaParser.parseExpression;
 import static com.github.javaparser.utils.TestUtils.assertExpressionValid;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -134,6 +137,27 @@ class MethodReferenceExprTest {
     @Test
     void reference19() {
         assertExpressionValid("int[]::new // array creation");
+    }
+
+    @Test
+    void aCastAppliesToTheWholeMethodReference() {
+        // a method reference is a primary (JLS 15.8), and a cast applies to a unary expression (JLS 15.16)
+        CastExpr cast = parseExpression("(IntConsumer) this::add");
+        assertEquals("IntConsumer", cast.getType().toString());
+        MethodReferenceExpr reference = cast.getExpression().asMethodReferenceExpr();
+        assertTrue(reference.getScope().isThisExpr());
+        assertEquals("add", reference.getIdentifier());
+    }
+
+    @Test
+    void aMethodReferenceOnAnyPrimary() {
+        MethodReferenceExpr onCall = parseExpression("a.b()::c");
+        assertEquals("a.b()", onCall.getScope().toString());
+        MethodReferenceExpr onCreation = parseExpression("new Foo()::<String>bar");
+        assertEquals("new Foo()", onCreation.getScope().toString());
+        assertEquals("String", onCreation.getTypeArguments().get().get(0).toString());
+        MethodReferenceExpr onArrayAccess = parseExpression("array[0]::run");
+        assertEquals("array[0]", onArrayAccess.getScope().toString());
     }
 
     @Test

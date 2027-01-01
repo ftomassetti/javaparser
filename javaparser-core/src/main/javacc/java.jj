@@ -3115,7 +3115,6 @@ Expression Expression():
     AssignExpr.Operator op;
     Expression value;
     Statement lambdaBody = null;
-    RangedList<Type> typeArgs = new RangedList<Type>(null);
 }
 {
     ret = ConditionalExpression()
@@ -3130,10 +3129,6 @@ Expression Expression():
             {
                 ret = generateLambda(ret, lambdaBody);
             }
-         |
-            "::"
-            [typeArgs = TypeArguments()]
-            (Identifier() | "new") { ret = new MethodReferenceExpr(range(ret, token()), ret, typeArgs.list, token.image); }
         )
     ]
 
@@ -4131,6 +4126,12 @@ Expression PrimarySuffixWithoutSuper(Expression scope):
                 }
             }
         )
+     |
+        // A method reference is a primary (JLS 15.8): in (IntConsumer) this::add the cast applies to the reference
+        "::"
+        [ typeArgs = TypeArguments() ]
+        (Identifier() | "new")
+        { ret = new MethodReferenceExpr(range(scope, token()), scope, typeArgs.list, token.image); }
      |
         "["
         ret = Expression()
