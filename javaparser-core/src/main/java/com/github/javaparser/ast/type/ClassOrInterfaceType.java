@@ -46,6 +46,7 @@ import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclar
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import java.util.Collections;
@@ -367,6 +368,30 @@ public class ClassOrInterfaceType extends ReferenceType
         if (typeDeclaration.isTypeParameter()) {
             return new ResolvedTypeVariable(typeDeclaration.asTypeParameter());
         }
-        return new ReferenceTypeImpl((ResolvedReferenceTypeDeclaration) typeDeclaration, typeParameters);
+        ResolvedReferenceType type =
+                new ReferenceTypeImpl((ResolvedReferenceTypeDeclaration) typeDeclaration, typeParameters);
+        return enclosingType(typeDeclaration, context)
+                .map(type::withEnclosingType)
+                .orElse(type);
+    }
+
+    /**
+     * The parameterization of the generic class that the class is an inner class of (JLS 4.5): the one that the
+     * scope gives, as in {@code Outer<String>.Inner}, or the class itself when the type is named from inside it.
+     * <p>
+     * Limitation: a static nested class is not told apart from an inner class, and for it the result has no use.
+     */
+    private Optional<ResolvedReferenceType> enclosingType(ResolvedTypeDeclaration typeDeclaration, Context context) {
+        Optional<ResolvedReferenceTypeDeclaration> container =
+                typeDeclaration.isClass() ? typeDeclaration.containerType() : Optional.empty();
+        if (!container.isPresent() || container.get().getTypeParameters().isEmpty()) {
+            return Optional.empty();
+        }
+        boolean scopeHasTypeArguments =
+                getScope().flatMap(ClassOrInterfaceType::getTypeArguments).isPresent();
+        return Optional.of(
+                scopeHasTypeArguments
+                        ? getScope().get().convertToUsage(context).asReferenceType()
+                        : ReferenceTypeImpl.undeterminedParameters(container.get()));
     }
 }
