@@ -170,7 +170,7 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
 
     @Override
     public Set<MethodUsage> getDeclaredMethods() {
-        Set<MethodUsage> methods = new HashSet<>();
+        Set<MethodUsage> methods = new LinkedHashSet<>();
         getTypeDeclaration().ifPresent(referenceTypeDeclaration -> {
             for (ResolvedMethodDeclaration methodDeclaration : referenceTypeDeclaration.getDeclaredMethods()) {
                 methods.add(substituteTypeParameters(new MethodUsage(methodDeclaration)));
@@ -258,7 +258,7 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
      */
     private static List<ResolvedReferenceType> getResolvableAncestors(ResolvedReferenceType type) {
         List<ResolvedReferenceType> ancestors = new ArrayList<>();
-        Set<String> visitedTypeIds = new HashSet<>();
+        Set<String> visitedTypeIds = new LinkedHashSet<>();
         Deque<ResolvedReferenceType> queuedAncestors = new ArrayDeque<>(type.getDirectAncestors(true));
         while (!queuedAncestors.isEmpty()) {
             ResolvedReferenceType ancestor = queuedAncestors.removeFirst();

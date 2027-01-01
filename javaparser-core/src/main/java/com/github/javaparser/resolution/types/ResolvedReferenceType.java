@@ -423,7 +423,7 @@ public abstract class ResolvedReferenceType
      * that have been overwritten. The methods of the ancestors that cannot be resolved are missing from it.
      */
     public List<ResolvedMethodDeclaration> getAllMethods() {
-        return getAllMethods(new HashSet<>());
+        return getAllMethods(new LinkedHashSet<>());
     }
 
     // Guard against infinite recursion caused by self-referential generic types (e.g. Builder<B extends Builder<B>>)
@@ -450,8 +450,8 @@ public abstract class ResolvedReferenceType
      * hierarchy shadow the inherited ones and are not duplicated.
      */
     public Set<MethodUsage> getAllMethodsAsUsages() {
-        Set<MethodUsage> methods = new HashSet<>();
-        Set<String> visitedSignatures = new HashSet<>();
+        Set<MethodUsage> methods = new LinkedHashSet<>();
+        Set<String> visitedSignatures = new LinkedHashSet<>();
         // Methods declared on this type, already substituted with this type's own arguments.
         for (MethodUsage methodUsage : getDeclaredMethods()) {
             if (visitedSignatures.add(enhancedSignature(methodUsage))) {
@@ -483,7 +483,7 @@ public abstract class ResolvedReferenceType
      * missing from them.
      */
     public List<ResolvedFieldDeclaration> getAllFieldsVisibleToInheritors() {
-        return getAllFieldsVisibleToInheritors(new HashSet<>());
+        return getAllFieldsVisibleToInheritors(new LinkedHashSet<>());
     }
 
     // Guard against infinite recursion caused by self-referential generic types (e.g. Builder<B extends Builder<B>>)

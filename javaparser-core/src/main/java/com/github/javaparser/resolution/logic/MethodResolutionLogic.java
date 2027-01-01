@@ -208,7 +208,7 @@ public class MethodResolutionLogic {
         if (countOfNeedleArgumentsPassedAfterGrouping != countOfMethodParametersDeclared) {
             return false;
         }
-        Map<String, ResolvedType> matchedParameters = new HashMap<>();
+        Map<String, ResolvedType> matchedParameters = new LinkedHashMap<>();
         boolean needForWildCardTolerance = false;
         for (int i = 0; i < countOfMethodParametersDeclared; i++) {
             // The parameter type as seen from the type the method is looked up in (see parameterTypes): it is
@@ -1180,7 +1180,7 @@ public class MethodResolutionLogic {
         if (nullParamIndexes.isEmpty()) {
             return applicableMethods;
         }
-        Set<T> removeCandidates = new HashSet<>();
+        Set<T> removeCandidates = new LinkedHashSet<>();
         for (Integer nullParamIndex : nullParamIndexes) {
             for (T candidate : applicableMethods) {
                 if (toDeclaration

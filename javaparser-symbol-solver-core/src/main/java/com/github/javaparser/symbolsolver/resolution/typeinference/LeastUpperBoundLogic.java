@@ -46,7 +46,7 @@ import java.util.stream.Collectors;
 public class LeastUpperBoundLogic {
 
     // Sets of types whose candidate parameterization is being computed further up the call stack
-    private final Set<Set<ResolvedType>> lubsInProgress = new HashSet<>();
+    private final Set<Set<ResolvedType>> lubsInProgress = new LinkedHashSet<>();
 
     private final TypeSolver typeSolver;
 
@@ -97,7 +97,7 @@ public class LeastUpperBoundLogic {
         Set<ResolvedType> resolvedTypes = types.stream()
                 .filter(type -> !(type instanceof NullType))
                 .map(type -> concreteType(type))
-                .collect(Collectors.toSet());
+                .collect(Collectors.toCollection(LinkedHashSet::new));
 
         // reduces the set in the presence of enumeration type because members are
         // not equal and they do not have an explicit super type.
@@ -122,7 +122,7 @@ public class LeastUpperBoundLogic {
         if (resolvedTypes.stream().allMatch(this::isArrayOfReferenceType)) {
             Set<ResolvedType> componentTypes = resolvedTypes.stream()
                     .map(type -> type.asArrayType().getComponentType())
-                    .collect(Collectors.toSet());
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
             ResolvedType componentLub = lub(componentTypes);
             return componentLub == null ? null : new ResolvedArrayType(componentLub);
         }
@@ -261,7 +261,7 @@ public class LeastUpperBoundLogic {
         // Readers familiar with recursive types should note that an infinite type is not the same as a recursive type.
         Collection<ResolvedType> erasedTypeParameterizations = relevantParameterizations.get(erasedBest);
         if (!erasedTypeParameterizations.contains(erasedBest)) {
-            Set<ResolvedType> searchedTypes = new HashSet<>(resolvedTypes);
+            Set<ResolvedType> searchedTypes = new LinkedHashSet<>(resolvedTypes);
             // if the lub of these types is already being computed further up the call stack (infinite type),
             // we interrupt calculation and use the erasure of the parameterized type instead
             if (lubsInProgress.add(searchedTypes)) {
@@ -294,7 +294,7 @@ public class LeastUpperBoundLogic {
      * Keep only one enum reference type per enum declaration
      */
     private void filterEnumType(Set<ResolvedType> resolvedTypes) {
-        Map<String, ResolvedType> enumTypes = new HashMap<>();
+        Map<String, ResolvedType> enumTypes = new LinkedHashMap<>();
         List<ResolvedType> erasedEnumTypes = new ArrayList<>();
         for (ResolvedType type : resolvedTypes) {
             if (isEnum(type)) {
@@ -394,7 +394,7 @@ public class LeastUpperBoundLogic {
      * declarations enclosing it.
      */
     private Set<String> typeVariableContainers(ResolvedReferenceType type) {
-        Set<String> containers = new HashSet<>();
+        Set<String> containers = new LinkedHashSet<>();
         Optional<ResolvedReferenceTypeDeclaration> declaration = type.getTypeDeclaration();
         while (declaration.isPresent()) {
             containers.add(declaration.get().getId());
@@ -476,7 +476,8 @@ public class LeastUpperBoundLogic {
      */
     private Multimap<ResolvedType, ResolvedType> relevantParameterizations(
             List<ResolvedType> minimalErasedCandidates, List<Set<ResolvedType>> supertypes) {
-        Multimap<ResolvedType, ResolvedType> result = Multimaps.newSetMultimap(new HashMap<>(), LinkedHashSet::new);
+        Multimap<ResolvedType, ResolvedType> result =
+                Multimaps.newSetMultimap(new LinkedHashMap<>(), LinkedHashSet::new);
         for (Set<ResolvedType> supertypesSet : supertypes) {
             for (ResolvedType supertype : supertypesSet) {
                 ResolvedType erasedSupertype = supertype.erasure();

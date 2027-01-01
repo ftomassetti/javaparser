@@ -39,16 +39,16 @@ public class ResolvedTypeParametersMap {
         private Map<String, ResolvedTypeParameterDeclaration> nameToDeclaration;
 
         public Builder() {
-            nameToValue = new HashMap<>();
-            nameToDeclaration = new HashMap<>();
+            nameToValue = new LinkedHashMap<>();
+            nameToDeclaration = new LinkedHashMap<>();
         }
 
         private Builder(
                 Map<String, ResolvedType> nameToValue,
                 Map<String, ResolvedTypeParameterDeclaration> nameToDeclaration) {
-            this.nameToValue = new HashMap<>();
+            this.nameToValue = new LinkedHashMap<>();
             this.nameToValue.putAll(nameToValue);
-            this.nameToDeclaration = new HashMap<>();
+            this.nameToDeclaration = new LinkedHashMap<>();
             this.nameToDeclaration.putAll(nameToDeclaration);
         }
 
@@ -93,9 +93,9 @@ public class ResolvedTypeParametersMap {
 
     private ResolvedTypeParametersMap(
             Map<String, ResolvedType> nameToValue, Map<String, ResolvedTypeParameterDeclaration> nameToDeclaration) {
-        this.nameToValue = new HashMap<>();
+        this.nameToValue = new LinkedHashMap<>();
         this.nameToValue.putAll(nameToValue);
-        this.nameToDeclaration = new HashMap<>();
+        this.nameToDeclaration = new LinkedHashMap<>();
         this.nameToDeclaration.putAll(nameToDeclaration);
     }
 
@@ -131,7 +131,7 @@ public class ResolvedTypeParametersMap {
     }
 
     public ResolvedType replaceAll(ResolvedType type) {
-        Map<ResolvedTypeParameterDeclaration, ResolvedType> inferredTypes = new HashMap<>();
+        Map<ResolvedTypeParameterDeclaration, ResolvedType> inferredTypes = new LinkedHashMap<>();
         for (ResolvedTypeParameterDeclaration typeParameterDeclaration : this.nameToDeclaration.values()) {
             type = type.replaceTypeVariables(
                     typeParameterDeclaration, getValue(typeParameterDeclaration), inferredTypes);
