@@ -22,32 +22,33 @@
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
 import com.github.javaparser.ast.DataKey;
-import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodLikeDeclaration;
 import com.github.javaparser.resolution.types.ResolvedType;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * The type of one invocation of a method (JLS §15.12.2.6): the method, with the types of its parameters and its
- * return type as they are for this invocation, after type inference.
+ * The type of one invocation of a method or of a constructor (JLS §15.12.2.6): the method, with the types of its
+ * parameters and its return type as they are for this invocation, after type inference. For a constructor the
+ * return type is the type of the object created.
  */
 public class InvocationType {
 
-    /** The invocation type of a method call, once inferred: empty when the inference found none. */
+    /** The invocation type of a method call or of an instance creation, once inferred: empty when there is none. */
     public static final DataKey<Optional<InvocationType>> OF_CALL = new DataKey<Optional<InvocationType>>() {};
 
-    private final ResolvedMethodDeclaration method;
+    private final ResolvedMethodLikeDeclaration method;
     private final List<ResolvedType> targetTypesOfArguments;
     private final ResolvedType returnType;
 
     public InvocationType(
-            ResolvedMethodDeclaration method, List<ResolvedType> targetTypesOfArguments, ResolvedType returnType) {
+            ResolvedMethodLikeDeclaration method, List<ResolvedType> targetTypesOfArguments, ResolvedType returnType) {
         this.method = method;
         this.targetTypesOfArguments = targetTypesOfArguments;
         this.returnType = returnType;
     }
 
-    public ResolvedMethodDeclaration getMethod() {
+    public ResolvedMethodLikeDeclaration getMethod() {
         return method;
     }
 

@@ -30,6 +30,7 @@ import com.github.javaparser.ast.nodeTypes.NodeWithMembers;
 import com.github.javaparser.ast.nodeTypes.NodeWithSimpleName;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
@@ -233,10 +234,23 @@ public class JavaParserTypeAdapter<
         }
 
         List<ResolvedType> typeArguments = classOrInterfaceType.getTypeArguments().get().stream()
-                .map(ta -> new LazyType(v -> JavaParserFacade.get(typeSolver).convert(ta, ta)))
+                .map(this::toTypeArgument)
                 .collect(Collectors.toList());
 
         return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), typeArguments);
+    }
+
+    /**
+     * A type argument that cannot be resolved does not hide the supertype: the failure is left to who reads the
+     * argument.
+     */
+    private ResolvedType toTypeArgument(Type typeArgument) {
+        JavaParserFacade facade = JavaParserFacade.get(typeSolver);
+        try {
+            return facade.convert(typeArgument, typeArgument);
+        } catch (UnsolvedSymbolException e) {
+            return new LazyType(v -> facade.convert(typeArgument, typeArgument));
+        }
     }
 
     /**

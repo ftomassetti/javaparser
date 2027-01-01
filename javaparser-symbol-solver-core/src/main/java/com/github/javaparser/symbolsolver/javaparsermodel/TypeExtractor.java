@@ -450,22 +450,19 @@ public class TypeExtractor extends DefaultVisitorAdapter {
      *
      * @return empty when the bounds cannot be resolved
      */
-    Optional<InvocationType> invocationType(MethodCallExpr call, boolean solveLambdas) {
+    Optional<InvocationType> invocationType(Expression call, boolean solveLambdas) {
         if (call.containsData(InvocationType.OF_CALL)) {
             return call.getData(InvocationType.OF_CALL);
         }
-        MethodCallExpr root = solveLambdas ? outermostInvocation(call) : call;
+        Expression root = solveLambdas ? outermostInvocation(call) : call;
         TypeInference typeInference = new TypeInference(typeSolver);
         if (!solveLambdas || root.containsData(INFERENCE_IN_PROGRESS) || root.containsData(InvocationType.OF_CALL)) {
             return invocationTypeAlone(call);
         }
         root.setData(INFERENCE_IN_PROGRESS, true);
         try {
-            Optional<Map<MethodCallExpr, InvocationType>> types = typeInference.invocationTypes(
-                    root,
-                    () -> targetType.inAssignmentContext(root),
-                    true,
-                    targetType.isArgumentOrResultOfLambda(root));
+            Optional<Map<Expression, InvocationType>> types = typeInference.invocationTypes(
+                    root, () -> targetType.of(root), true, targetType.isArgumentOrResultOfLambda(root));
             root.setData(InvocationType.OF_CALL, Optional.empty());
             types.ifPresent(inferred -> inferred.forEach(
                     (invocation, type) -> invocation.setData(InvocationType.OF_CALL, Optional.of(type))));
@@ -484,14 +481,14 @@ public class TypeExtractor extends DefaultVisitorAdapter {
     }
 
     /** The invocation type of a call without its context and without its lambda arguments. */
-    private Optional<InvocationType> invocationTypeAlone(MethodCallExpr call) {
+    private Optional<InvocationType> invocationTypeAlone(Expression call) {
         return new TypeInference(typeSolver)
                 .invocationTypes(call, Optional::empty, false, true)
                 .map(types -> types.get(call));
     }
 
     /** The call whose inference decides the type of this one: itself, when it is not nested in another call. */
-    private MethodCallExpr outermostInvocation(MethodCallExpr call) {
+    private Expression outermostInvocation(Expression call) {
         return targetType
                 .enclosingInvocation(call)
                 .map(this::outermostInvocation)
@@ -650,7 +647,15 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(ObjectCreationExpr node, Boolean solveLambdas) {
-        return facade.convertToUsage(node.getType());
+        ResolvedType type = facade.convertToUsage(node.getType());
+        if (!node.getType().isUsingDiamondOperator()) {
+            return type;
+        }
+        // The type arguments are inferred (JLS §15.9.3). The type stays the raw class when they are not known:
+        // the constructor is not found, or the bounds cannot be resolved.
+        return invocationType(node, solveLambdas)
+                .map(InvocationType::getReturnType)
+                .orElse(type);
     }
 
     @Override
@@ -830,14 +835,19 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         }
         if (parentNode instanceof ObjectCreationExpr) {
             ObjectCreationExpr creation = (ObjectCreationExpr) parentNode;
+            Optional<InvocationType> invocationType = solveLambdas && TargetType.isInferredInvocation(creation)
+                    ? invocationType(creation, true)
+                    : Optional.empty();
+            int position = creation.getArgumentPosition(node, EXCLUDE_ENCLOSED_EXPR);
+            if (invocationType.isPresent()) {
+                return invocationType.get().getTargetTypesOfArguments().get(position);
+            }
             SymbolReference<ResolvedConstructorDeclaration> constructor = facade.solve(creation);
             if (!constructor.isSolved()) {
                 throw new UnsolvedSymbolException(
                         parentNode.toString(), creation.getType().getName().getId());
             }
-            return typeOfParameterReceiving(
-                    constructor.getCorrespondingDeclaration(),
-                    creation.getArgumentPosition(node, EXCLUDE_ENCLOSED_EXPR));
+            return typeOfParameterReceiving(constructor.getCorrespondingDeclaration(), position);
         }
         if (parentNode instanceof VariableDeclarator) {
             return facade.convertToUsage(((VariableDeclarator) parentNode).getType());
