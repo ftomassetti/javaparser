@@ -32,16 +32,18 @@ import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclar
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
+import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.core.resolution.TypeVariableResolutionCapability;
+import com.github.javaparser.symbolsolver.resolution.typeinference.MethodChoice;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -183,10 +185,7 @@ public class MemberResolutionLogic {
      * @return a mutable list, so that callers can keep adding candidates of their own.
      */
     public static List<ResolvedMethodDeclaration> collectCandidateMembers(
-            ResolvedReferenceTypeDeclaration typeDeclaration,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            boolean staticOnly) {
+            ResolvedReferenceTypeDeclaration typeDeclaration, String name, boolean staticOnly) {
 
         // Begin by locating methods declared "here"
         List<ResolvedMethodDeclaration> candidateMethods = typeDeclaration.getDeclaredMethods().stream()
@@ -206,7 +205,7 @@ public class MemberResolutionLogic {
                     // Consider the methods of the ancestor and of its own ancestors. They are only collected here:
                     // resolving the call on the ancestor itself would compare them on its raw declaration, where
                     // overloads such as set(T) and set(U) cannot be told apart, instead of comparing them with
-                    // the others on their parameter types as seen from typeDeclaration (see parameterTypesSeenFrom).
+                    // the others on their parameter types as seen from typeDeclaration.
                     candidateMethods.addAll(ancestor.getAllMethodsVisibleToInheritors().stream()
                             .filter(m -> m.getName().equals(name))
                             .collect(Collectors.toList()));
@@ -234,7 +233,7 @@ public class MemberResolutionLogic {
     /**
      * Same as {@link #solveMethodInMembers(ResolvedReferenceTypeDeclaration, String, List, boolean, TypeSolver)},
      * for a call on a receiver that supplies {@code typeArguments} for the type parameters of
-     * {@code typeDeclaration}.
+     * {@code typeDeclaration}. Without them, the type variables of the type stand for themselves.
      */
     public static SymbolReference<ResolvedMethodDeclaration> solveMethodInMembers(
             ResolvedReferenceTypeDeclaration typeDeclaration,
@@ -243,33 +242,178 @@ public class MemberResolutionLogic {
             boolean staticOnly,
             List<ResolvedType> typeArguments,
             TypeSolver typeSolver) {
+        List<ResolvedMethodDeclaration> candidateMethods = collectCandidateMembers(typeDeclaration, name, staticOnly);
 
-        List<ResolvedMethodDeclaration> candidateMethods =
-                collectCandidateMembers(typeDeclaration, name, argumentsTypes, staticOnly);
-
-        // if is interface and candidate method list is empty, we should check the Object Methods
+        // An interface has the public methods of Object as members too (JLS 9.2)
         if (candidateMethods.isEmpty() && typeDeclaration.isInterface()) {
-            SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
-                    typeSolver.getSolvedJavaLangObject(), name, argumentsTypes, false);
-            if (res.isSolved()) {
-                candidateMethods.add(res.getCorrespondingDeclaration());
-            }
+            candidateMethods.addAll(collectCandidateMembers(typeSolver.getSolvedJavaLangObject(), name, staticOnly));
         }
 
-        // The candidates are compared on their parameter types as seen from the receiver, so that the overloads
-        // that only differ by type variables of their declaring type can be told apart
-        return MethodResolutionLogic.findMostApplicable(
+        boolean hasItsTypeArguments =
+                typeArguments.size() == typeDeclaration.getTypeParameters().size();
+        ResolvedReferenceType receiverType = hasItsTypeArguments
+                ? new ReferenceTypeImpl(typeDeclaration, typeArguments)
+                : ReferenceTypeImpl.undeterminedParameters(typeDeclaration);
+        return findMostApplicable(candidateMethods, name, argumentsTypes, receiverType, typeSolver);
+    }
+
+    /**
+     * The method with that name that is invoked with arguments of the given types, among the candidates
+     * (JLS 15.12.2).
+     *
+     * @param receiverType the type that the method is invoked on: its type arguments replace the type parameters
+     *     of the types that declare the candidates
+     */
+    public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
+            List<ResolvedMethodDeclaration> candidateMethods,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            ResolvedReferenceType receiverType,
+            TypeSolver typeSolver) {
+        // An inherited method can be reached by several paths
+        Map<String, ResolvedMethodDeclaration> bySignature = new LinkedHashMap<>();
+        for (ResolvedMethodDeclaration method : candidateMethods) {
+            if (method.getName().equals(name)) {
+                bySignature.putIfAbsent(method.getQualifiedSignature(), method);
+            }
+        }
+        return new MethodChoice(typeSolver)
+                .of(argumentsTypes, Collections.singletonList(receiverType), new ArrayList<>(bySignature.values()))
+                .map(SymbolReference::solved)
+                .orElseGet(SymbolReference::unsolved);
+    }
+
+    /** Same as {@link #findMostApplicable(List, String, List, ResolvedReferenceType, TypeSolver)}, without a receiver. */
+    public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
+            List<ResolvedMethodDeclaration> candidateMethods,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            TypeSolver typeSolver) {
+        return findMostApplicable(
                 candidateMethods,
                 name,
                 argumentsTypes,
-                typeSolver,
-                parameterTypesSeenFrom(typeDeclaration, typeArguments));
+                new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject()),
+                typeSolver);
+    }
+
+    /** Solves a method among the members of the type, which has to be a class, an interface or a type variable. */
+    public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
+            ResolvedTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly) {
+        if (typeDeclaration instanceof MethodResolutionCapability) {
+            return ((MethodResolutionCapability) typeDeclaration).solveMethod(name, argumentsTypes, staticOnly);
+        }
+        throw new UnsupportedOperationException(typeDeclaration.getClass().getCanonicalName());
+    }
+
+    /**
+     * Same as {@link #solveMethodInType(ResolvedTypeDeclaration, String, List, boolean)}, for a call on a receiver
+     * of type {@code receiverType}: its type arguments replace the type parameters of its declaration.
+     */
+    public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
+            ResolvedReferenceType receiverType, String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        ResolvedReferenceTypeDeclaration typeDeclaration = receiverType
+                .getTypeDeclaration()
+                .orElseThrow(() -> new UnsupportedOperationException(receiverType.describe()));
+        if (typeDeclaration instanceof MethodResolutionCapability) {
+            return ((MethodResolutionCapability) typeDeclaration)
+                    .solveMethod(name, argumentsTypes, staticOnly, receiverType.typeParametersValues());
+        }
+        throw new UnsupportedOperationException(typeDeclaration.getClass().getCanonicalName());
+    }
+
+    /**
+     * Solves a method among the members of {@code typeDeclaration} and resolves its type variables, so that
+     * the result can be used as a {@link MethodUsage}.
+     *
+     * @param context the context the resulting usage is resolved against; it is not searched for candidates.
+     *
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
+    @Deprecated
+    public static Optional<MethodUsage> solveMethodAsUsageInMembers(
+            ResolvedReferenceTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            Context context,
+            TypeSolver typeSolver) {
+        return solveMethodAsUsageInMembers(
+                typeDeclaration, name, argumentsTypes, context, Collections.emptyList(), typeSolver);
+    }
+
+    /**
+     * Same as
+     * {@link #solveMethodAsUsageInMembers(ResolvedReferenceTypeDeclaration, String, List, Context, TypeSolver)},
+     * for a call on a receiver that supplies {@code typeArguments} for the type parameters of
+     * {@code typeDeclaration}.
+     *
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
+    @Deprecated
+    public static Optional<MethodUsage> solveMethodAsUsageInMembers(
+            ResolvedReferenceTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            Context context,
+            List<ResolvedType> typeArguments,
+            TypeSolver typeSolver) {
+
+        // The receiver's type arguments only select the method; the usage is then built from the selected
+        // declaration, as before, the caller substituting the receiver's type arguments into it
+        SymbolReference<ResolvedMethodDeclaration> methodSolved =
+                solveMethodInMembers(typeDeclaration, name, argumentsTypes, false, typeArguments, typeSolver);
+        if (!methodSolved.isSolved()) {
+            return Optional.empty();
+        }
+
+        ResolvedMethodDeclaration methodDeclaration = methodSolved.getCorrespondingDeclaration();
+        if (!(methodDeclaration instanceof TypeVariableResolutionCapability)) {
+            throw new UnsupportedOperationException(String.format(
+                    "Resolved method declarations must implement %s.",
+                    TypeVariableResolutionCapability.class.getName()));
+        }
+        MethodUsage usage =
+                ((TypeVariableResolutionCapability) methodDeclaration).resolveTypeVariables(context, argumentsTypes);
+        List<ResolvedTypeParameterDeclaration> typeParameters = typeDeclaration.getTypeParameters();
+        if (typeArguments.size() == typeParameters.size()) {
+            for (int i = 0; i < typeParameters.size(); i++) {
+                usage = usage.replaceTypeParameter(typeParameters.get(i), typeArguments.get(i));
+            }
+        }
+        return Optional.of(usage);
+    }
+
+    /**
+     * Collects the methods named {@code name} that {@code typeDeclaration} declares or inherits.
+     *
+     * @return a mutable list, so that callers can keep adding candidates of their own.
+     * @deprecated use {@link #collectCandidateMembers(ResolvedReferenceTypeDeclaration, String, boolean)}: the types
+     *     of the arguments play no part in the collection. It will be removed in 4.0.
+     */
+    @Deprecated
+    public static List<ResolvedMethodDeclaration> collectCandidateMembers(
+            ResolvedReferenceTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly) {
+        return collectCandidateMembers(typeDeclaration, name, staticOnly);
     }
 
     /**
      * Same as {@link #parameterTypesSeenFrom(ResolvedReferenceTypeDeclaration, List)}, for a lookup made from
      * within {@code typeDeclaration}, where its own type variables stand for themselves.
+     *
+     * @deprecated use {@link #findMostApplicable(List, String, List, ResolvedReferenceType, TypeSolver)}: the choice of the
+     *     method replaces the type parameters of the receiver itself (JLS 15.12.2). It will be removed in 4.0.
      */
+    @Deprecated
     public static Function<ResolvedMethodDeclaration, List<ResolvedType>> parameterTypesSeenFrom(
             ResolvedReferenceTypeDeclaration typeDeclaration) {
         return parameterTypesSeenFrom(typeDeclaration, Collections.emptyList());
@@ -292,7 +436,11 @@ public class MemberResolutionLogic {
      * argument, so the type variables of its methods are left in place. javac compares such methods on their
      * erasure (JLS 4.8), {@code set(Object)} and {@code set(A)} for {@code set(U)} and {@code set(T extends A)},
      * whereas they still look equally applicable here, and the call stays ambiguous.
+     *
+     * @deprecated use {@link #findMostApplicable(List, String, List, ResolvedReferenceType, TypeSolver)}: the choice of the
+     *     method replaces the type parameters of the receiver itself (JLS 15.12.2). It will be removed in 4.0.
      */
+    @Deprecated
     public static Function<ResolvedMethodDeclaration, List<ResolvedType>> parameterTypesSeenFrom(
             ResolvedReferenceTypeDeclaration typeDeclaration, List<ResolvedType> typeArguments) {
         // The receiver and each of its ancestors, by qualified name, with the type arguments the receiver
@@ -387,70 +535,5 @@ public class MemberResolutionLogic {
                 collectResolvableAncestors(ancestor, ancestorsByName);
             }
         }
-    }
-
-    /**
-     * Solves a method among the members of {@code typeDeclaration} and resolves its type variables, so that
-     * the result can be used as a {@link MethodUsage}.
-     *
-     * @param context the context the resulting usage is resolved against; it is not searched for candidates.
-     *
-     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
-     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
-     *     removed in 4.0.
-     */
-    @Deprecated
-    public static Optional<MethodUsage> solveMethodAsUsageInMembers(
-            ResolvedReferenceTypeDeclaration typeDeclaration,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            Context context,
-            TypeSolver typeSolver) {
-        return solveMethodAsUsageInMembers(
-                typeDeclaration, name, argumentsTypes, context, Collections.emptyList(), typeSolver);
-    }
-
-    /**
-     * Same as
-     * {@link #solveMethodAsUsageInMembers(ResolvedReferenceTypeDeclaration, String, List, Context, TypeSolver)},
-     * for a call on a receiver that supplies {@code typeArguments} for the type parameters of
-     * {@code typeDeclaration}.
-     *
-     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
-     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
-     *     removed in 4.0.
-     */
-    @Deprecated
-    public static Optional<MethodUsage> solveMethodAsUsageInMembers(
-            ResolvedReferenceTypeDeclaration typeDeclaration,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            Context context,
-            List<ResolvedType> typeArguments,
-            TypeSolver typeSolver) {
-
-        // The receiver's type arguments only select the method; the usage is then built from the selected
-        // declaration, as before, the caller substituting the receiver's type arguments into it
-        SymbolReference<ResolvedMethodDeclaration> methodSolved =
-                solveMethodInMembers(typeDeclaration, name, argumentsTypes, false, typeArguments, typeSolver);
-        if (!methodSolved.isSolved()) {
-            return Optional.empty();
-        }
-
-        ResolvedMethodDeclaration methodDeclaration = methodSolved.getCorrespondingDeclaration();
-        if (!(methodDeclaration instanceof TypeVariableResolutionCapability)) {
-            throw new UnsupportedOperationException(String.format(
-                    "Resolved method declarations must implement %s.",
-                    TypeVariableResolutionCapability.class.getName()));
-        }
-        MethodUsage usage =
-                ((TypeVariableResolutionCapability) methodDeclaration).resolveTypeVariables(context, argumentsTypes);
-        List<ResolvedTypeParameterDeclaration> typeParameters = typeDeclaration.getTypeParameters();
-        if (typeArguments.size() == typeParameters.size()) {
-            for (int i = 0; i < typeParameters.size(); i++) {
-                usage = usage.replaceTypeParameter(typeParameters.get(i), typeArguments.get(i));
-            }
-        }
-        return Optional.of(usage);
     }
 }

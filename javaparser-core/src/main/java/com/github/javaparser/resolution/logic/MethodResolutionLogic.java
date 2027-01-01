@@ -36,7 +36,14 @@ import java.util.stream.Collectors;
 
 /**
  * @author Federico Tomassetti
+ *
+ * @deprecated the method of an invocation is chosen as JLS 15.12.2 says, by
+ *     {@code com.github.javaparser.symbolsolver.resolution.typeinference.MethodChoice}: it gives the answers of
+ *     {@code MethodCallExpr.resolve()} and of {@code MemberResolutionLogic.solveMethodInType} and
+ *     {@code MemberResolutionLogic.findMostApplicable}, which take the types of the arguments. This class is no longer
+ *     used and will be removed in 4.0.
  */
+@Deprecated
 public class MethodResolutionLogic {
 
     private static String JAVA_LANG_OBJECT = Object.class.getCanonicalName();

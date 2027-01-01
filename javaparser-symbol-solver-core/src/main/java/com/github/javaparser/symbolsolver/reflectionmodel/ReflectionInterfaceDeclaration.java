@@ -108,7 +108,7 @@ public class ReflectionInterfaceDeclaration extends AbstractTypeDeclaration
     @Deprecated
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> parameterTypes, boolean staticOnly) {
-        return ReflectionMethodResolutionLogic.solveMethod(name, parameterTypes, staticOnly, typeSolver, this, clazz);
+        return MemberResolutionLogic.solveMethodInMembers(this, name, parameterTypes, staticOnly, typeSolver);
     }
 
     @Override
@@ -164,6 +164,7 @@ public class ReflectionInterfaceDeclaration extends AbstractTypeDeclaration
 
     @Override
     public boolean canBeAssignedTo(ResolvedReferenceTypeDeclaration other) {
+        // only for the deprecated LambdaArgumentTypePlaceholder: to be removed with it in 4.0
         if (other instanceof LambdaArgumentTypePlaceholder) {
             return isFunctionalInterface();
         }
@@ -189,6 +190,7 @@ public class ReflectionInterfaceDeclaration extends AbstractTypeDeclaration
         if (type instanceof NullType) {
             return true;
         }
+        // only for the deprecated LambdaArgumentTypePlaceholder: to be removed with it in 4.0
         if (type instanceof LambdaArgumentTypePlaceholder) {
             return isFunctionalInterface();
         }

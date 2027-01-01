@@ -103,6 +103,7 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
                     && this.isReferenceType()
                     && this.asReferenceType().getQualifiedName().equals(Number.class.getCanonicalName());
         }
+        // only for the deprecated LambdaArgumentTypePlaceholder: to be removed with it in 4.0
         if (other instanceof LambdaArgumentTypePlaceholder) {
             return FunctionalInterfaceLogic.isFunctionalInterfaceType(this);
         }

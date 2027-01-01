@@ -185,6 +185,7 @@ class ReflectionClassAdapter {
         if (type instanceof NullType) {
             return true;
         }
+        // only for the deprecated LambdaArgumentTypePlaceholder: to be removed with it in 4.0
         if (type instanceof LambdaArgumentTypePlaceholder) {
             return isFunctionalInterface();
         }

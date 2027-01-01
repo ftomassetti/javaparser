@@ -36,7 +36,6 @@ import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -190,14 +189,6 @@ public class JavaParserTypeDeclarationAdapter {
         return name.indexOf('.') > -1;
     }
 
-    private String innerMostPartOfName(String name) {
-        return isCompositeName(name) ? name.substring(name.lastIndexOf(".") + 1) : name;
-    }
-
-    private String outerMostPartOfName(String name) {
-        return isCompositeName(name) ? name.substring(0, name.lastIndexOf(".")) : name;
-    }
-
     private <T extends NodeWithTypeArguments<?>> boolean compareTypes(
             List<? extends Type> types, List<ResolvedType> resolvedTypeArguments) {
         // If the user want's to solve the type without having prior knowledge of the type arguments.
@@ -228,44 +219,27 @@ public class JavaParserTypeDeclarationAdapter {
 
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
-
-        // Begin by locating the methods this type declares or inherits.
-        List<ResolvedMethodDeclaration> candidateMethods =
-                MemberResolutionLogic.collectCandidateMembers(typeDeclaration, name, argumentsTypes, staticOnly);
-
-        // If we haven't located any candidates that are declared on this type or its ancestors, consider the parent
-        // context.
-        // This is relevant e.g. with nested classes.
+        // Without a member with that name, the type is not the one whose members are searched (JLS 15.12.1): the
+        // enclosing scopes are, e.g. for a nested class.
         // Note that we want to avoid infinite recursion when a class is using its own method - see issue #75
         // We also want to avoid infinite recursion when handling static imports - see issue #4358
-        if (candidateMethods.isEmpty() && !staticOnly) {
+        boolean hasMember = !MemberResolutionLogic.collectCandidateMembers(typeDeclaration, name, staticOnly)
+                .isEmpty();
+        if (!hasMember && !staticOnly) {
             SymbolReference<ResolvedMethodDeclaration> parentSolution = context.getParent()
                     .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
                     .solveMethod(name, argumentsTypes, staticOnly);
             if (parentSolution.isSolved()) {
-                candidateMethods.add(parentSolution.getCorrespondingDeclaration());
-            }
-        }
-
-        // if is interface and candidate method list is empty, we should check the Object Methods
-        // Limitation: this includes the protected ones, e.g. clone(), which are not members of an interface (JLS 9.2),
-        // so an unqualified clone() in an interface resolves to Object.clone().
-        if (candidateMethods.isEmpty() && typeDeclaration.isInterface()) {
-            SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
-                    typeSolver.getSolvedJavaLangObject(), name, argumentsTypes, false);
-            if (res.isSolved()) {
-                candidateMethods.add(res.getCorrespondingDeclaration());
+                return parentSolution;
             }
         }
 
         // A call without a receiver is made from within the type: inherited methods are compared with the type
         // arguments that its hierarchy supplies, its own type variables standing for themselves.
-        return MethodResolutionLogic.findMostApplicable(
-                candidateMethods,
-                name,
-                argumentsTypes,
-                typeSolver,
-                MemberResolutionLogic.parameterTypesSeenFrom(typeDeclaration));
+        // Limitation: for an interface this includes the protected methods of Object, e.g. clone(), which are not
+        // members of an interface (JLS 9.2), so an unqualified clone() in an interface resolves to Object.clone().
+        return MemberResolutionLogic.solveMethodInMembers(
+                typeDeclaration, name, argumentsTypes, staticOnly, typeSolver);
     }
 
     public SymbolReference<ResolvedConstructorDeclaration> solveConstructor(List<ResolvedType> argumentsTypes) {
