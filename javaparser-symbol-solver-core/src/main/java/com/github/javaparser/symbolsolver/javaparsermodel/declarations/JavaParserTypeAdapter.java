@@ -21,7 +21,6 @@
 
 package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 
-import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
@@ -263,7 +262,8 @@ public class JavaParserTypeAdapter<
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
         return wrappedNode
                 .getParentNode()
-                .filter(parentNode -> !(parentNode instanceof CompilationUnit))
+                // a top level type, a local class and a member of an anonymous class are not members of a named type
+                .filter(TypeDeclaration.class::isInstance)
                 .map(node -> new JavaSymbolSolver(typeSolver).toTypeDeclaration(node));
     }
 

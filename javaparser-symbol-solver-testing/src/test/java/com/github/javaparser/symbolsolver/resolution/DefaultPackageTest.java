@@ -138,7 +138,7 @@ class DefaultPackageTest {
 
         @Override
         public Optional<ResolvedReferenceTypeDeclaration> containerType() {
-            throw new UnsupportedOperationException();
+            return Optional.empty();
         }
 
         @Override

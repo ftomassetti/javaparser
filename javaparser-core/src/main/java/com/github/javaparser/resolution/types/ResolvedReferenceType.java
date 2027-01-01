@@ -59,6 +59,9 @@ public abstract class ResolvedReferenceType
 
     protected ResolvedTypeParametersMap typeParametersMap;
 
+    /** Null when the type is not an inner class of a generic class, or when that class is not known. */
+    private ResolvedReferenceType enclosingType;
+
     //
     // Constructors
     //
@@ -137,6 +140,24 @@ public abstract class ResolvedReferenceType
 
     // /
     // / Naming
+    /**
+     * For an inner class of a generic class, the parameterization of that class that this type is a member of:
+     * {@code Outer<String>} for {@code Outer<String>.Inner} (JLS 4.5). Its type arguments replace the type
+     * parameters of the enclosing class in the members of this type.
+     * <p>
+     * It is not part of {@link #describe()} nor of {@link #equals(Object)}.
+     */
+    public Optional<ResolvedReferenceType> getEnclosingType() {
+        return Optional.ofNullable(enclosingType);
+    }
+
+    /** This type, as a member of the given parameterization of its enclosing class. */
+    public ResolvedReferenceType withEnclosingType(ResolvedReferenceType enclosingType) {
+        ResolvedReferenceType copy = create(typeDeclaration, typeParametersValues());
+        copy.enclosingType = enclosingType;
+        return copy;
+    }
+
     // /
     @Override
     public String describe() {
@@ -411,7 +432,8 @@ public abstract class ResolvedReferenceType
                 return Optional.of(ancestor.typeParametersMap().getValue(typeParameterDeclaration));
             }
         }
-        return Optional.empty();
+        // a type parameter of the class that this inner class is a member of
+        return getEnclosingType().flatMap(enclosing -> enclosing.typeParamValue(typeParameterDeclaration));
     }
 
     /**
@@ -731,6 +753,7 @@ public abstract class ResolvedReferenceType
             }
         }
         ResolvedReferenceType capturedParameterization = create(typeDeclaration, typeArguments);
+        capturedParameterization.enclosingType = enclosingType;
         capturedTypes.forEach(capturedType -> capturedType.setCapturedParameterization(capturedParameterization));
         return capturedParameterization;
     }
