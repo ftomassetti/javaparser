@@ -31,6 +31,7 @@ import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StringProvider;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.FieldDeclaration;
+import com.github.javaparser.ast.expr.ArrayInitializerExpr;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
@@ -38,6 +39,9 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -77,5 +81,42 @@ class ArrayExprTest {
         assertEquals("length", resolvedValueDeclaration.getName());
         assertEquals(ResolvedPrimitiveType.INT, resolvedValueDeclaration.getType());
         assertTrue(resolvedValueDeclaration.isArrayLength());
+    }
+
+    @Test
+    void anArrayInitializerHasTheTypeOfTheVariableItInitializes() {
+        assertEquals(Arrays.asList("int[]"), typesOfArrayInitializers("class A { int[] a = {1, 2}; }"));
+        assertEquals(Arrays.asList("int[]"), typesOfArrayInitializers("class A { void m() { int a[] = {1}; } }"));
+        assertEquals(
+                Arrays.asList("java.util.List<java.lang.String>[]"),
+                typesOfArrayInitializers("class A { java.util.List<String>[] a = {null}; }"));
+    }
+
+    @Test
+    void anArrayInitializerHasTheTypeOfTheArrayCreationExpressionItBelongsTo() {
+        assertEquals(Arrays.asList("long[]"), typesOfArrayInitializers("class A { Object a = new long[] {1L}; }"));
+    }
+
+    @Test
+    void aNestedArrayInitializerHasTheComponentTypeOfTheEnclosingOne() {
+        assertEquals(
+                Arrays.asList("java.lang.String[][]", "java.lang.String[]", "java.lang.String[]"),
+                typesOfArrayInitializers("class A { String[][] a = {{\"a\"}, {}}; }"));
+        assertEquals(
+                Arrays.asList("int[][]", "int[]"),
+                typesOfArrayInitializers("class A { Object a = new int[][] {{1}}; }"));
+    }
+
+    /** The types of the array initializers of the code, in the order of the source. */
+    private static List<String> typesOfArrayInitializers(String code) {
+        ParserConfiguration parserConfiguration = new ParserConfiguration();
+        parserConfiguration.setSymbolResolver(new JavaSymbolSolver(new ReflectionTypeSolver()));
+        CompilationUnit cu = new JavaParser(parserConfiguration)
+                .parse(ParseStart.COMPILATION_UNIT, new StringProvider(code))
+                .getResult()
+                .get();
+        return cu.findAll(ArrayInitializerExpr.class).stream()
+                .map(initializer -> initializer.calculateResolvedType().describe())
+                .collect(Collectors.toList());
     }
 }
