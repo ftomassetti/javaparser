@@ -54,6 +54,7 @@ import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
@@ -257,7 +258,8 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         ResolvedType thenExpr = node.getThenExpr().accept(this, solveLambdas);
         ResolvedType elseExpr = node.getElseExpr().accept(this, solveLambdas);
 
-        ConditionalExprHandler rce = ConditionalExprResolver.getConditionExprHandler(thenExpr, elseExpr, typeSolver);
+        ConditionalExprHandler rce =
+                ConditionalExprResolver.getConditionExprHandler(node, thenExpr, elseExpr, typeSolver);
         if (rce instanceof ReferenceConditionalExprHandler) {
             // In an assignment or invocation context a reference conditional expression is a poly expression,
             // and its type is its target type (JLS §15.25.3)
@@ -527,9 +529,9 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             }
 
             // JLS 15.13 - ExpressionName :: [TypeArguments] Identifier
-            Optional<Value> value = createSolver().solveSymbolAsValue(nameWithScope, node);
-            if (value.isPresent()) {
-                return value.get().getType().capture();
+            Optional<ResolvedType> typeOfExpressionName = typeOfExpressionName(classOrInterfaceType, node);
+            if (typeOfExpressionName.isPresent()) {
+                return typeOfExpressionName.get().capture();
             }
 
             throw new UnsolvedSymbolException(
@@ -540,6 +542,45 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         } else {
             throw new UnsupportedOperationException(node.getType().getClass().getCanonicalName());
         }
+    }
+
+    /**
+     * The type of an expression name that the parser gave as a type, as {@code a} or {@code A.b.c} in
+     * {@code a::m} and {@code A.b.c::m}. JLS 6.5.6:
+     * <ul>
+     *     <li>a simple name is a variable in scope;</li>
+     *     <li>a qualified name {@code Q.Id} is the field {@code Id} of the type that Q is, or that Q has.</li>
+     * </ul>
+     *
+     * @param name the name
+     * @param node the node where the name is used
+     */
+    private Optional<ResolvedType> typeOfExpressionName(ClassOrInterfaceType name, Node node) {
+        if (!name.getScope().isPresent()) {
+            return createSolver()
+                    .solveSymbolAsValue(name.getNameAsString(), node)
+                    .map(Value::getType);
+        }
+        ClassOrInterfaceType qualifier = name.getScope().get();
+        SymbolReference<ResolvedTypeDeclaration> typeOfQualifier =
+                JavaParserFactory.getContext(node, typeSolver).solveType(qualifier.getNameWithScope());
+        Optional<ResolvedType> qualifierType = typeOfQualifier.isSolved()
+                ? Optional.of(new ReferenceTypeImpl(
+                        typeOfQualifier.getCorrespondingDeclaration().asReferenceType()))
+                : typeOfExpressionName(qualifier, node);
+        return qualifierType
+                .filter(ResolvedType::isReferenceType)
+                .flatMap(type -> typeOfField(type.asReferenceType(), name.getNameAsString()));
+    }
+
+    private static Optional<ResolvedType> typeOfField(ResolvedReferenceType type, String name) {
+        Optional<ResolvedReferenceTypeDeclaration> declaration = type.getTypeDeclaration();
+        if (declaration.isPresent()
+                && declaration.get().isEnum()
+                && declaration.get().asEnum().hasEnumConstant(name)) {
+            return Optional.of(declaration.get().asEnum().getEnumConstant(name).getType());
+        }
+        return type.getFieldType(name);
     }
 
     @Override
@@ -709,22 +750,35 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         }
 
         Node containingType = facade.findContainingTypeDeclOrObjectCreationExpr(node);
-        ResolvedTypeDeclaration typeOfNode = facade.getTypeDeclaration(containingType);
-        // The body of an enum constant is an anonymous class that extends the enum (JLS §8.9.1)
-        boolean isInBodyOfEnumConstant = node.findAncestor(EnumConstantDeclaration.class)
-                .filter(constant ->
-                        constant.getParentNode().filter(containingType::equals).isPresent())
-                .isPresent();
-        if (isInBodyOfEnumConstant) {
-            return new ReferenceTypeImpl(typeOfNode.asEnum());
-        }
+        ResolvedReferenceTypeDeclaration typeOfNode = facade.getTypeDeclaration(containingType);
         if (typeOfNode instanceof ResolvedClassDeclaration) {
             // TODO: Maybe include a presence check? e.g. in the case of `java.lang.Object` there will be no superclass.
             return ((ResolvedClassDeclaration) typeOfNode)
                     .getSuperClass()
                     .orElseThrow(() -> new RuntimeException("super class unexpectedly empty"));
         }
+        if (typeOfNode.isEnum()) {
+            if (isInBodyOfEnumConstant(node, containingType)) {
+                // JLS 8.9.1: the body of an enum constant is an anonymous class that extends the enum
+                return new ReferenceTypeImpl(typeOfNode);
+            }
+            // JLS 8.9: the superclass of an enum E is Enum<E>
+            return typeOfNode.getAncestors().stream()
+                    .filter(ResolvedReferenceType::isJavaLangEnum)
+                    .findFirst()
+                    .orElseThrow(() -> new UnsolvedSymbolException(Enum.class.getCanonicalName()));
+        }
         throw new UnsupportedOperationException(node.getClass().getCanonicalName());
+    }
+
+    /**
+     * @param containingType the closest type declaration or anonymous class that contains the node
+     * @return true if the node is in the body of an enum constant of that type, and not in a type declared there
+     */
+    private static boolean isInBodyOfEnumConstant(Node node, Node containingType) {
+        return node.findAncestor(EnumConstantDeclaration.class)
+                .filter(constant -> constant.getParentNode().orElse(null) == containingType)
+                .isPresent();
     }
 
     @Override
@@ -732,6 +786,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         switch (node.getOperator()) {
             case MINUS:
             case PLUS:
+            case BITWISE_COMPLEMENT:
                 return ResolvedPrimitiveType.unp(node.getExpression().accept(this, solveLambdas));
             case LOGICAL_COMPLEMENT:
                 return ResolvedPrimitiveType.BOOLEAN;
@@ -739,7 +794,6 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             case PREFIX_DECREMENT:
             case POSTFIX_INCREMENT:
             case PREFIX_INCREMENT:
-            case BITWISE_COMPLEMENT:
                 return node.getExpression().accept(this, solveLambdas);
             default:
                 throw new UnsupportedOperationException(node.getOperator().name());

@@ -323,6 +323,57 @@ class ConditionalExprTest extends AbstractResolutionTest {
                         + " Supplier<Object> s = () -> b ? list.get(0) : t; } }"));
     }
 
+    // JLS 15.25.2: the type is byte, short or char only when the other operand is a constant expression of type int
+    // whose value is representable in that type
+
+    @Test
+    void aNumericConditionalWithAnIntConstantRepresentableInTheOtherTypeHasTheOtherType() {
+        assertEquals("char", typeOfConditional("class A { int m(boolean b, char c) { return b ? c : 1; } }"));
+        assertEquals("char", typeOfConditional("class A { int m(boolean b, char c) { return b ? 65535 : c; } }"));
+        assertEquals("byte", typeOfConditional("class A { int m(boolean b, byte x) { return b ? x : -128; } }"));
+        assertEquals(
+                "short", typeOfConditional("class A { int m(boolean b, short x) { return b ? x : (1 << 15) - 1; } }"));
+        assertEquals(
+                "char", typeOfConditional("class A { int m(boolean b, Character c) { return b ? c : 'a' + 1; } }"));
+    }
+
+    @Test
+    void aNumericConditionalWithAnIntConstantNotRepresentableInTheOtherTypeIsPromoted() {
+        assertEquals("int", typeOfConditional("class A { int m(boolean b, char c) { return b ? c : -1; } }"));
+        assertEquals("int", typeOfConditional("class A { int m(boolean b, char c) { return b ? 65536 : c; } }"));
+        assertEquals("int", typeOfConditional("class A { int m(boolean b, byte x) { return b ? x : 128; } }"));
+        assertEquals("int", typeOfConditional("class A { int m(boolean b, short x) { return b ? x : 1 << 15; } }"));
+        assertEquals("int", typeOfConditional("class A { int m(boolean b, Character c) { return b ? c : -1; } }"));
+    }
+
+    @Test
+    void aNumericConditionalWithAnIntOperandThatIsNotConstantIsPromoted() {
+        assertEquals("int", typeOfConditional("class A { int m(boolean b, char c, int i) { return b ? c : i; } }"));
+        assertEquals("int", typeOfConditional("class A { int i = 1; int m(boolean b, char c) { return b ? c : i; } }"));
+        assertEquals(
+                "int",
+                typeOfConditional("class A { int m(boolean b, String s) { return b ? s.charAt(0) : s.length(); } }"));
+    }
+
+    @Test
+    void aNumericConditionalWithAConstantVariableUsesItsValue() {
+        assertEquals(
+                "char",
+                typeOfConditional(
+                        "class A { static final int MAX = 100; int m(boolean b, char c) { return b ? c : MAX; } }"));
+        assertEquals(
+                "char",
+                typeOfConditional(
+                        "class A { static final int MAX = 100; int m(boolean b, char c) { return b ? c : A.MAX + 1; } }"));
+        assertEquals(
+                "byte",
+                typeOfConditional("class A { int m(boolean b, byte x) { final int max = 100; return b ? x : max; } }"));
+        assertEquals(
+                "int",
+                typeOfConditional(
+                        "class A { static final int NONE = -1; int m(boolean b, char c) { return b ? c : NONE; } }"));
+    }
+
     private static String typeOfConditional(String code) {
         return StaticJavaParser.parse(code)
                 .findFirst(ConditionalExpr.class)

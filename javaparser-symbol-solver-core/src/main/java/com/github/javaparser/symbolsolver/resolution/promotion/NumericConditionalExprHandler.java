@@ -20,6 +20,9 @@
 
 package com.github.javaparser.symbolsolver.resolution.promotion;
 
+import com.github.javaparser.ast.expr.ConditionalExpr;
+import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.promotion.ConditionalExprHandler;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -27,6 +30,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /*
  * Numeric conditional expressions are standalone expressions (§15.2).
@@ -57,9 +61,28 @@ public class NumericConditionalExprHandler implements ConditionalExprHandler {
     ResolvedType thenExpr;
     ResolvedType elseExpr;
 
+    /** The conditional expression, or null when only the types of its operands are known. */
+    private final ConditionalExpr conditional;
+
+    private final TypeSolver typeSolver;
+
+    /**
+     * Only the types of the operands are known: no operand is taken as a constant expression.
+     */
     public NumericConditionalExprHandler(ResolvedType thenExpr, ResolvedType elseExpr) {
+        this(null, thenExpr, elseExpr, null);
+    }
+
+    /**
+     * @param conditional the conditional expression, used to know if an operand is a constant expression
+     * @param typeSolver  used to find the constant variables, may be null
+     */
+    public NumericConditionalExprHandler(
+            ConditionalExpr conditional, ResolvedType thenExpr, ResolvedType elseExpr, TypeSolver typeSolver) {
+        this.conditional = conditional;
         this.thenExpr = thenExpr;
         this.elseExpr = elseExpr;
+        this.typeSolver = typeSolver;
     }
 
     @Override
@@ -108,16 +131,14 @@ public class NumericConditionalExprHandler implements ConditionalExprHandler {
         // If one of the operands is of type T where T is byte, short, or char, and the
         // other operand is a constant expression (§15.28) of type int whose value is
         // representable in type T, then the type of the conditional expression is T
-        // How can we know if the constant expression of type int is representable in
-        // type T ?
 
         if (thenExpr.isPrimitive() && elseExpr.isPrimitive()) {
-            if (((ResolvedPrimitiveType) thenExpr).in(resolvedPrimitiveTypeSubList)
-                    && ((ResolvedPrimitiveType) elseExpr).equals(ResolvedPrimitiveType.INT)) {
+            if (thenExpr.asPrimitive().in(resolvedPrimitiveTypeSubList)
+                    && isElseExprAnIntConstantRepresentableIn(thenExpr.asPrimitive())) {
                 return thenExpr;
             }
-            if (((ResolvedPrimitiveType) elseExpr).in(resolvedPrimitiveTypeSubList)
-                    && ((ResolvedPrimitiveType) thenExpr).equals(ResolvedPrimitiveType.INT)) {
+            if (elseExpr.asPrimitive().in(resolvedPrimitiveTypeSubList)
+                    && isThenExprAnIntConstantRepresentableIn(elseExpr.asPrimitive())) {
                 return elseExpr;
             }
         }
@@ -126,20 +147,21 @@ public class NumericConditionalExprHandler implements ConditionalExprHandler {
         // and the other operand is a constant expression of type int whose value is
         // representable in the type U which is the result of applying unboxing
         // conversion to T, then the type of the conditional expression is U.
-        // How can we know it?
 
         if (thenExpr.isReference()
                 && elseExpr.isPrimitive()
                 && thenExpr.asReferenceType().isUnboxable()
                 && thenExpr.asReferenceType().toUnboxedType().get().in(resolvedPrimitiveTypeSubList)
-                && ((ResolvedPrimitiveType) elseExpr).equals(ResolvedPrimitiveType.INT)) {
+                && isElseExprAnIntConstantRepresentableIn(
+                        thenExpr.asReferenceType().toUnboxedType().get())) {
             return thenExpr.asReferenceType().toUnboxedType().get();
         }
         if (elseExpr.isReference()
                 && thenExpr.isPrimitive()
                 && elseExpr.asReferenceType().isUnboxable()
                 && elseExpr.asReferenceType().toUnboxedType().get().in(resolvedPrimitiveTypeSubList)
-                && ((ResolvedPrimitiveType) thenExpr).equals(ResolvedPrimitiveType.INT)) {
+                && isThenExprAnIntConstantRepresentableIn(
+                        elseExpr.asReferenceType().toUnboxedType().get())) {
             return elseExpr.asReferenceType().toUnboxedType().get();
         }
 
@@ -153,6 +175,40 @@ public class NumericConditionalExprHandler implements ConditionalExprHandler {
                 ? elseExpr.asPrimitive()
                 : elseExpr.asReferenceType().toUnboxedType().get();
         return PrimitiveThenExpr.bnp(PrimitiveElseExpr);
+    }
+
+    private boolean isThenExprAnIntConstantRepresentableIn(ResolvedPrimitiveType type) {
+        return conditional != null && isIntConstantRepresentableIn(thenExpr, conditional.getThenExpr(), type);
+    }
+
+    private boolean isElseExprAnIntConstantRepresentableIn(ResolvedPrimitiveType type) {
+        return conditional != null && isIntConstantRepresentableIn(elseExpr, conditional.getElseExpr(), type);
+    }
+
+    /**
+     * @param type byte, short or char
+     * @return true if the operand is a constant expression of type int whose value is representable in the type
+     */
+    private boolean isIntConstantRepresentableIn(
+            ResolvedType typeOfOperand, Expression operand, ResolvedPrimitiveType type) {
+        if (!ResolvedPrimitiveType.INT.equals(typeOfOperand)) {
+            return false;
+        }
+        Optional<Integer> value = new IntegralConstantEvaluator(typeSolver).evaluate(operand);
+        return value.isPresent() && isRepresentableIn(value.get(), type);
+    }
+
+    private static boolean isRepresentableIn(int value, ResolvedPrimitiveType type) {
+        switch (type) {
+            case BYTE:
+                return Byte.MIN_VALUE <= value && value <= Byte.MAX_VALUE;
+            case SHORT:
+                return Short.MIN_VALUE <= value && value <= Short.MAX_VALUE;
+            case CHAR:
+                return Character.MIN_VALUE <= value && value <= Character.MAX_VALUE;
+            default:
+                throw new IllegalArgumentException(type.describe());
+        }
     }
 
     /*

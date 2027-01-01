@@ -140,7 +140,9 @@ public class JavaParserExtract {
             if (e instanceof NameExpr) {
                 declaration = answer(() -> JavaParserNames.value(((NameExpr) e).resolve()));
             } else if (e instanceof FieldAccessExpr) {
-                declaration = answer(() -> JavaParserNames.value(((FieldAccessExpr) e).resolve()));
+                // not resolve(): it can only return a value, and a qualified name may be the name of a type
+                declaration = answer(() ->
+                        JavaParserNames.value(e.getSymbolResolver().resolveDeclaration(e, ResolvedDeclaration.class)));
             } else if (e instanceof MethodCallExpr) {
                 declaration = answer(() -> JavaParserNames.method(((MethodCallExpr) e).resolve()));
             } else if (e instanceof ObjectCreationExpr) {
