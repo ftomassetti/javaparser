@@ -253,7 +253,7 @@ public class MethodChoice {
          */
         @Override
         public Candidate apply(ResolvedMethodDeclaration method) {
-            if (method.isStatic() || method.declaringType().getTypeParameters().isEmpty()) {
+            if (!TargetType.isMemberOfGenericType(method)) {
                 return new Candidate(method, Optional.empty());
             }
             if (capturedReceiverTypes == null) {
@@ -268,6 +268,7 @@ public class MethodChoice {
                             .map(type -> TypeHelper.findSupertype(type, declaringType))
                             .filter(Optional::isPresent)
                             .map(Optional::get)
+                            .filter(TargetType::givesTypeArguments)
                             .findFirst());
         }
     }

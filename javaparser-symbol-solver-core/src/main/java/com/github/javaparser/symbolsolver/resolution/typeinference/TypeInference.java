@@ -396,11 +396,11 @@ public class TypeInference {
 
         /** The captured type that the method is invoked on, when the type that declares the method is generic. */
         private Optional<ResolvedReferenceType> receiverOf(ResolvedMethodDeclaration method, MethodCallExpr call) {
-            boolean isMemberOfGenericType = !method.isStatic()
-                    && !method.declaringType().getTypeParameters().isEmpty();
-            return isMemberOfGenericType
-                    ? targetTypes.receiverOf(method, call).map(type -> capture(type)
-                            .asReferenceType())
+            return TargetType.isMemberOfGenericType(method)
+                    ? targetTypes
+                            .receiverOf(method, call)
+                            .filter(TargetType::givesTypeArguments)
+                            .map(type -> capture(type).asReferenceType())
                     : Optional.empty();
         }
 

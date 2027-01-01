@@ -317,9 +317,47 @@ public class TargetType {
      * declares the member: with the type arguments in place of the type parameters, or erased for a raw type.
      */
     public static ResolvedType asMemberOf(ResolvedType type, ResolvedReferenceType parameterization) {
-        return parameterization.isRawType()
-                ? type.erasure()
-                : TypeHelper.replaceVariables(type, variable -> valueOfTypeParameter(variable, parameterization));
+        if (parameterization.isRawType()) {
+            return type.erasure();
+        }
+        ResolvedType asMember =
+                TypeHelper.replaceVariables(type, variable -> valueOfTypeParameter(variable, parameterization));
+        // the type parameters of the class that an inner class is a member of
+        return parameterization
+                .getEnclosingType()
+                .map(enclosing -> asMemberOf(asMember, enclosing))
+                .orElse(asMember);
+    }
+
+    /**
+     * Whether the types of the method can depend on the type it is invoked on: it is a member of a generic type,
+     * or of an inner class of a generic class.
+     */
+    public static boolean isMemberOfGenericType(ResolvedMethodDeclaration method) {
+        if (method.isStatic()) {
+            return false;
+        }
+        Optional<ResolvedReferenceTypeDeclaration> type = Optional.of(method.declaringType());
+        while (type.isPresent()) {
+            if (!type.get().getTypeParameters().isEmpty()) {
+                return true;
+            }
+            // only a class can be an inner class; an anonymous class is not a member of a type
+            boolean canBeInnerClass = type.get().isClass() && !type.get().isAnonymousClass();
+            type = canBeInnerClass ? type.get().containerType() : Optional.empty();
+        }
+        return false;
+    }
+
+    /**
+     * Whether the types of the members of the type depend on it: it is a generic type, or an inner class of a
+     * parameterization of a generic class.
+     */
+    public static boolean givesTypeArguments(ResolvedReferenceType type) {
+        boolean isGeneric = type.getTypeDeclaration()
+                .filter(declaration -> !declaration.getTypeParameters().isEmpty())
+                .isPresent();
+        return isGeneric || type.getEnclosingType().isPresent();
     }
 
     /** A type that appears in the declaration of a method, as it is for the type the method is invoked on. */

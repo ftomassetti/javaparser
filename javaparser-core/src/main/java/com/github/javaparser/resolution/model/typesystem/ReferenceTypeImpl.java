@@ -25,6 +25,7 @@ import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
@@ -231,7 +232,30 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
             }
             i++;
         }
+        if (getEnclosingType().isPresent()) {
+            ResolvedType enclosing = getEnclosingType().get().transformTypeParameters(transformer);
+            return result.asReferenceType().withEnclosingType(enclosing.asReferenceType());
+        }
         return result;
+    }
+
+    /** An ancestor as the declaration gives it, with the type arguments of this type and of its enclosing type. */
+    private ResolvedReferenceType parameterized(ResolvedReferenceType ancestor) {
+        ResolvedReferenceType result = typeParametersMap().replaceAll(ancestor).asReferenceType();
+        if (!getEnclosingType().isPresent()) {
+            return result;
+        }
+        ResolvedReferenceType enclosing = getEnclosingType().get();
+        // an inner class of the same class, as in Outer<String>.Sub that extends Inner, is an Outer<String>.Inner
+        boolean isInnerClassOfTheSameClass = !result.getEnclosingType().isPresent()
+                && result.getTypeDeclaration()
+                        .filter(ResolvedTypeDeclaration::isClass)
+                        .flatMap(ResolvedTypeDeclaration::containerType)
+                        .filter(container -> container.getQualifiedName().equals(enclosing.getQualifiedName()))
+                        .isPresent();
+        return isInnerClassOfTheSameClass
+                ? result.withEnclosingType(enclosing)
+                : enclosing.typeParametersMap().replaceAll(result).asReferenceType();
     }
 
     /*
@@ -247,9 +271,7 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
             Function<ResolvedReferenceTypeDeclaration, List<ResolvedReferenceType>> traverser) {
         // We need to go through the inheritance line and propagate the type parameters
         List<ResolvedReferenceType> ancestors = typeDeclaration.getAllAncestors(traverser);
-        ancestors = ancestors.stream()
-                .map(a -> typeParametersMap().replaceAll(a).asReferenceType())
-                .collect(Collectors.toList());
+        ancestors = ancestors.stream().map(this::parameterized).collect(Collectors.toList());
         return ancestors;
     }
 
@@ -281,9 +303,7 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
     public List<ResolvedReferenceType> getDirectAncestors(boolean acceptIncompleteList) {
         // We need to go through the inheritance line and propagate the type parameters
         List<ResolvedReferenceType> ancestors = typeDeclaration.getAncestors(acceptIncompleteList);
-        ancestors = ancestors.stream()
-                .map(a -> typeParametersMap().replaceAll(a).asReferenceType())
-                .collect(Collectors.toList());
+        ancestors = ancestors.stream().map(this::parameterized).collect(Collectors.toList());
         // Conditionally re-insert java.lang.Object as an ancestor.
         if (this.getTypeDeclaration().isPresent()) {
             ResolvedReferenceTypeDeclaration thisTypeDeclaration =
