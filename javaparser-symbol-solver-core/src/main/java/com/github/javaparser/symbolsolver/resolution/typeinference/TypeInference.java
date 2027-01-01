@@ -169,6 +169,7 @@ public class TypeInference {
         final List<InferenceVariable> alphas;
         final List<ResolvedType> parameterTypes = new ArrayList<>();
         final List<ResolvedType> formalParameterTypes = new ArrayList<>();
+        final List<ResolvedType> typeArguments = new ArrayList<>();
         ResolvedType returnType;
         /** Whether an argument is of a raw type where a parameterized type is expected (§5.1.9). */
         boolean needsUncheckedConversion;
@@ -258,6 +259,7 @@ public class TypeInference {
                                     site.method,
                                     instantiated(site.parameterTypes, resolved),
                                     instantiated(site.formalParameterTypes, resolved),
+                                    instantiated(site.typeArguments, resolved),
                                     instantiated(
                                             TypeHelper.replaceVariables(site.returnType, undetermined), resolved)));
                 }
@@ -337,6 +339,9 @@ public class TypeInference {
             Candidate candidate = new Candidate(method, receiver);
             Site site = new Site(call, method, alphasOf(candidate, call.getTypeArguments()));
             UnaryOperator<ResolvedType> theta = theta(candidate, call.getTypeArguments(), site.alphas);
+            for (ResolvedTypeParameterDeclaration typeParameter : method.getTypeParameters()) {
+                site.typeArguments.add(theta.apply(new ResolvedTypeVariable(typeParameter)));
+            }
             // getClass() and the signature polymorphic methods do not return their declared type
             site.returnType =
                     facade.returnTypeGivenByTheCall(call, method).orElseGet(() -> theta.apply(method.getReturnType()));

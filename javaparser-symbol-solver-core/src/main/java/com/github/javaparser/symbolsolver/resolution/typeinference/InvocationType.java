@@ -40,16 +40,19 @@ public class InvocationType {
     private final ResolvedMethodLikeDeclaration method;
     private final List<ResolvedType> parameterTypes;
     private final List<ResolvedType> targetTypesOfArguments;
+    private final List<ResolvedType> typeArguments;
     private final ResolvedType returnType;
 
     public InvocationType(
             ResolvedMethodLikeDeclaration method,
             List<ResolvedType> parameterTypes,
             List<ResolvedType> targetTypesOfArguments,
+            List<ResolvedType> typeArguments,
             ResolvedType returnType) {
         this.method = method;
         this.parameterTypes = parameterTypes;
         this.targetTypesOfArguments = targetTypesOfArguments;
+        this.typeArguments = typeArguments;
         this.returnType = returnType;
     }
 
@@ -65,6 +68,14 @@ public class InvocationType {
     /** For each argument, the type of the parameter that receives it. */
     public List<ResolvedType> getTargetTypesOfArguments() {
         return targetTypesOfArguments;
+    }
+
+    /**
+     * The type arguments of a generic method, given or inferred, in the order of its type parameters. Empty for a
+     * constructor.
+     */
+    public List<ResolvedType> getTypeArguments() {
+        return typeArguments;
     }
 
     public ResolvedType getReturnType() {

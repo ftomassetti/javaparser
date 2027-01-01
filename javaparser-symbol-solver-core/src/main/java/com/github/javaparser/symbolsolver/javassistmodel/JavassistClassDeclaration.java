@@ -36,6 +36,7 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.logic.AbstractClassDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import java.util.List;
 import java.util.Optional;
@@ -129,6 +130,11 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
         return ctClass.getName().replace('$', '.');
     }
 
+    /**
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
     @Override
     @Deprecated
     public Optional<MethodUsage> solveMethodAsUsage(
@@ -136,8 +142,8 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
             List<ResolvedType> argumentsTypes,
             Context invokationContext,
             List<ResolvedType> typeParameterValues) {
-        return JavassistUtils.solveMethodAsUsage(
-                name, argumentsTypes, typeSolver, invokationContext, typeParameterValues, this, ctClass);
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, argumentsTypes, invokationContext, typeParameterValues, typeSolver);
     }
 
     @Override
