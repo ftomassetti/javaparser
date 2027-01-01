@@ -394,7 +394,12 @@ public class MemberResolutionLogic {
      * the result can be used as a {@link MethodUsage}.
      *
      * @param context the context the resulting usage is resolved against; it is not searched for candidates.
+     *
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
      */
+    @Deprecated
     public static Optional<MethodUsage> solveMethodAsUsageInMembers(
             ResolvedReferenceTypeDeclaration typeDeclaration,
             String name,
@@ -410,7 +415,12 @@ public class MemberResolutionLogic {
      * {@link #solveMethodAsUsageInMembers(ResolvedReferenceTypeDeclaration, String, List, Context, TypeSolver)},
      * for a call on a receiver that supplies {@code typeArguments} for the type parameters of
      * {@code typeDeclaration}.
+     *
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
      */
+    @Deprecated
     public static Optional<MethodUsage> solveMethodAsUsageInMembers(
             ResolvedReferenceTypeDeclaration typeDeclaration,
             String name,
@@ -433,7 +443,14 @@ public class MemberResolutionLogic {
                     "Resolved method declarations must implement %s.",
                     TypeVariableResolutionCapability.class.getName()));
         }
-        return Optional.of(
-                ((TypeVariableResolutionCapability) methodDeclaration).resolveTypeVariables(context, argumentsTypes));
+        MethodUsage usage =
+                ((TypeVariableResolutionCapability) methodDeclaration).resolveTypeVariables(context, argumentsTypes);
+        List<ResolvedTypeParameterDeclaration> typeParameters = typeDeclaration.getTypeParameters();
+        if (typeArguments.size() == typeParameters.size()) {
+            for (int i = 0; i < typeParameters.size(); i++) {
+                usage = usage.replaceTypeParameter(typeParameters.get(i), typeArguments.get(i));
+            }
+        }
+        return Optional.of(usage);
     }
 }

@@ -26,8 +26,6 @@ import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
-import com.github.javaparser.resolution.logic.ConflictingGenericTypesException;
-import com.github.javaparser.resolution.logic.InferenceContext;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
@@ -36,6 +34,7 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -223,40 +222,20 @@ public class ReflectionEnumDeclaration extends AbstractTypeDeclaration
         return ReflectionMethodResolutionLogic.solveMethod(name, parameterTypes, staticOnly, typeSolver, this, clazz);
     }
 
+    /**
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
+    @Deprecated
     @Override
     public Optional<MethodUsage> solveMethodAsUsage(
             String name,
             List<ResolvedType> parameterTypes,
             Context invokationContext,
             List<ResolvedType> typeParameterValues) {
-        Optional<MethodUsage> res = ReflectionMethodResolutionLogic.solveMethodAsUsage(
-                name, parameterTypes, typeSolver, invokationContext, typeParameterValues, this, clazz);
-        if (res.isPresent()) {
-            // We have to replace method type typeParametersValues here
-            InferenceContext inferenceContext = new InferenceContext(typeSolver);
-            MethodUsage methodUsage = res.get();
-            int i = 0;
-            List<ResolvedType> parameters = new LinkedList<>();
-            for (ResolvedType actualType : parameterTypes) {
-                ResolvedType formalType = methodUsage.getParamType(i);
-                // We need to replace the class type typeParametersValues (while we derive the method ones)
-
-                parameters.add(inferenceContext.addPair(formalType, actualType));
-                i++;
-            }
-            try {
-                ResolvedType returnType = inferenceContext.addSingle(methodUsage.returnType());
-                for (int j = 0; j < parameters.size(); j++) {
-                    methodUsage = methodUsage.replaceParamType(j, inferenceContext.resolve(parameters.get(j)));
-                }
-                methodUsage = methodUsage.replaceReturnType(inferenceContext.resolve(returnType));
-                return Optional.of(methodUsage);
-            } catch (ConflictingGenericTypesException e) {
-                return Optional.empty();
-            }
-        } else {
-            return res;
-        }
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, parameterTypes, invokationContext, typeParameterValues, typeSolver);
     }
 
     @Override

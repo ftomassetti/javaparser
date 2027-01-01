@@ -21,8 +21,6 @@
 
 package com.github.javaparser.symbolsolver.javassistmodel;
 
-import com.github.javaparser.resolution.Context;
-import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
@@ -33,7 +31,6 @@ import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
-import com.github.javaparser.symbolsolver.javaparsermodel.contexts.ContextHelper;
 import java.util.*;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -47,47 +44,6 @@ import javassist.bytecode.*;
  * @author Federico Tomassetti
  */
 class JavassistUtils {
-
-    static Optional<MethodUsage> solveMethodAsUsage(
-            String name,
-            List<ResolvedType> argumentsTypes,
-            TypeSolver typeSolver,
-            Context invokationContext,
-            List<ResolvedType> typeParameterValues,
-            ResolvedReferenceTypeDeclaration scopeType,
-            CtClass ctClass) {
-        List<ResolvedTypeParameterDeclaration> typeParameters = scopeType.getTypeParameters();
-
-        List<MethodUsage> methods = new ArrayList<>();
-        for (CtMethod method : ctClass.getDeclaredMethods()) {
-            if (method.getName().equals(name)
-                    && ((method.getMethodInfo().getAccessFlags() & AccessFlag.BRIDGE) == 0)
-                    && ((method.getMethodInfo().getAccessFlags() & AccessFlag.SYNTHETIC) == 0)) {
-                MethodUsage methodUsage = new MethodUsage(new JavassistMethodDeclaration(method, typeSolver));
-                for (int i = 0; i < typeParameters.size() && i < typeParameterValues.size(); i++) {
-                    ResolvedTypeParameterDeclaration tpToReplace = typeParameters.get(i);
-                    ResolvedType newValue = typeParameterValues.get(i);
-                    methodUsage = methodUsage.replaceTypeParameter(tpToReplace, newValue);
-                }
-                methods.add(methodUsage);
-
-                // no need to search for overloaded/inherited methods if the method has no parameters
-                if (argumentsTypes.isEmpty() && methodUsage.getNoParams() == 0) {
-                    return Optional.of(methodUsage);
-                }
-            }
-        }
-
-        for (ResolvedReferenceType ancestor : scopeType.getAncestors()) {
-            ancestor.getTypeDeclaration()
-                    .flatMap(superClassTypeDeclaration -> ancestor.getTypeDeclaration())
-                    .flatMap(interfaceTypeDeclaration -> ContextHelper.solveMethodAsUsage(
-                            interfaceTypeDeclaration, name, argumentsTypes, invokationContext, typeParameterValues))
-                    .ifPresent(methods::add);
-        }
-
-        return MethodResolutionLogic.findMostApplicableUsage(methods, name, argumentsTypes, typeSolver);
-    }
 
     static SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name,

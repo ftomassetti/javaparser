@@ -71,7 +71,11 @@ public class MethodUsage implements ResolvedTypeParametrized {
         this(declaration, paramTypes, returnType, exceptionTypes, ResolvedTypeParametersMap.empty());
     }
 
-    private MethodUsage(
+    /**
+     * @param typeParametersMap the type arguments of the method, which the types of the parameters and the return
+     *     type already have in place of its type parameters
+     */
+    public MethodUsage(
             ResolvedMethodDeclaration declaration,
             List<ResolvedType> paramTypes,
             ResolvedType returnType,
