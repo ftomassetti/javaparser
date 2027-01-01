@@ -56,6 +56,6 @@ public class Issue2210Test extends AbstractResolutionTest {
         MethodReferenceExpr expr = Navigator.demandNodeOfGivenClass(cu, MethodReferenceExpr.class);
         ResolvedType type = expr.calculateResolvedType();
         // the list is a List<Integer>: the T of Iterable<T> is Integer
-        assertEquals("java.util.function.Consumer<? super java.lang.Integer>", type.describe());
+        assertEquals("java.util.function.Consumer<java.lang.Integer>", type.describe());
     }
 }

@@ -55,8 +55,7 @@ class LambdaResolutionTest extends AbstractResolutionTest {
 
         JavaParserFacade javaParserFacade = JavaParserFacade.get(new ReflectionTypeSolver());
         ResolvedType type = javaParserFacade.getType(expression);
-        assertEquals(
-                "java.util.function.Function<? super java.lang.String, ? extends java.lang.String>", type.describe());
+        assertEquals("java.util.function.Function<java.lang.String, java.lang.String>", type.describe());
     }
 
     @Test
@@ -143,7 +142,8 @@ class LambdaResolutionTest extends AbstractResolutionTest {
 
         JavaParserFacade javaParserFacade = JavaParserFacade.get(new ReflectionTypeSolver());
         ResolvedType type = javaParserFacade.getType(expression);
-        assertEquals("java.util.stream.Collector<T, ?, java.util.List<T>>", type.describe());
+        assertEquals(
+                "java.util.stream.Collector<java.lang.String, ?, java.util.List<java.lang.String>>", type.describe());
     }
 
     @Test
@@ -196,7 +196,7 @@ class LambdaResolutionTest extends AbstractResolutionTest {
 
         JavaParserFacade javaParserFacade = JavaParserFacade.get(new ReflectionTypeSolver());
         ResolvedType type = javaParserFacade.getType(lambdaExpr);
-        assertEquals("java.util.function.Consumer<? super java.lang.String>", type.describe());
+        assertEquals("java.util.function.Consumer<java.lang.String>", type.describe());
     }
 
     @Test

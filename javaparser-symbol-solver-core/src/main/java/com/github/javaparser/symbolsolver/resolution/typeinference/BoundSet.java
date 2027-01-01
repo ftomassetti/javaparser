@@ -59,12 +59,16 @@ public class BoundSet {
      */
     private static final int MAXIMUM_NUMBER_OF_BOUNDS = 500;
 
-    private static final BoundSet EMPTY = new BoundSet(Collections.emptyList());
+    private static final BoundSet EMPTY = new BoundSet(Collections.emptyList(), 0);
 
     private final List<Bound> bounds;
 
-    private BoundSet(List<Bound> bounds) {
+    /** The first bounds, in this number, are incorporated: they have been compared with each other. */
+    private final int incorporatedBounds;
+
+    private BoundSet(List<Bound> bounds, int incorporatedBounds) {
         this.bounds = bounds;
+        this.incorporatedBounds = incorporatedBounds;
     }
 
     public static BoundSet empty() {
@@ -78,7 +82,7 @@ public class BoundSet {
         }
         List<Bound> newBounds = new ArrayList<>(bounds);
         newBounds.add(bound);
-        return new BoundSet(newBounds);
+        return new BoundSet(newBounds, incorporatedBounds);
     }
 
     public List<Bound> getBounds() {
@@ -107,11 +111,16 @@ public class BoundSet {
                 .collect(Collectors.toList());
     }
 
-    /** Whether the bounds give the variable an instantiation or a proper lower bound. */
-    public boolean hasInstantiationOrProperLowerBound(InferenceVariable inferenceVariable) {
+    /**
+     * Whether the bounds say what the variable is, and not only what it has to be a subtype of: it is the same as
+     * a type, or a supertype of a type.
+     */
+    public boolean isDetermined(InferenceVariable inferenceVariable) {
         return bounds.stream()
-                .anyMatch(bound -> bound.isAnInstantiationFor(inferenceVariable)
-                        || bound.isProperLowerBoundFor(inferenceVariable).isPresent());
+                .flatMap(bound -> statementsOf(bound).stream())
+                .anyMatch(statement -> statement.variable.equals(inferenceVariable)
+                        && statement.relation != Relation.SUBTYPE
+                        && !statement.type.isInferenceVariable());
     }
 
     ///
@@ -126,10 +135,10 @@ public class BoundSet {
         List<Bound> all = new ArrayList<>(bounds);
         otherBounds.bounds.stream().filter(bound -> !all.contains(bound)).forEach(all::add);
         // the bounds from this index on have not been compared yet with the ones before them
-        int firstNewBound = 0;
+        int firstNewBound = incorporatedBounds;
         while (firstNewBound < all.size()) {
             if (all.size() > MAXIMUM_NUMBER_OF_BOUNDS || all.stream().anyMatch(it -> it instanceof FalseBound)) {
-                return new BoundSet(all).withBound(Bound.falseBound());
+                return new BoundSet(all, all.size()).withBound(Bound.falseBound());
             }
             List<ConstraintFormula> implied = new LinkedList<>();
             int end = all.size();
@@ -146,7 +155,7 @@ public class BoundSet {
                     .filter(bound -> !all.contains(bound))
                     .forEach(all::add);
         }
-        return new BoundSet(all);
+        return new BoundSet(all, all.size());
     }
 
     /** What a bound says about an inference variable: that it is the same as, a subtype or a supertype of a type. */
@@ -294,17 +303,28 @@ public class BoundSet {
      */
     public Optional<InstantiationSet> performResolution(
             List<InferenceVariable> variablesToResolve, TypeSolver typeSolver) {
+        return resolve(variablesToResolve, typeSolver).map(resolved -> {
+            InstantiationSet instantiations = InstantiationSet.empty();
+            for (InferenceVariable variable : variablesToResolve) {
+                instantiations = instantiations.withInstantiation(
+                        resolved.instantiationOf(variable).get());
+            }
+            return instantiations;
+        });
+    }
+
+    /**
+     * Resolution, as {@link #performResolution(List, TypeSolver)}.
+     *
+     * @return this bound set with the instantiations of the given variables and of the variables they depend on
+     */
+    public Optional<BoundSet> resolve(Collection<InferenceVariable> variablesToResolve, TypeSolver typeSolver) {
         BoundSet current = this;
         while (!current.containsFalse()) {
             Set<InferenceVariable> unresolved =
                     current.withoutInstantiation(current.dependenciesOf(variablesToResolve));
             if (unresolved.isEmpty()) {
-                InstantiationSet instantiations = InstantiationSet.empty();
-                for (InferenceVariable variable : variablesToResolve) {
-                    instantiations = instantiations.withInstantiation(
-                            current.instantiationOf(variable).get());
-                }
-                return Optional.of(instantiations);
+                return Optional.of(current);
             }
             // The variables to resolve next are a smallest set of uninstantiated variables that depend only on
             // each other and on instantiated variables: the variables that one of them depends on.
@@ -327,6 +347,11 @@ public class BoundSet {
         return Optional.empty();
     }
 
+    /** The type the bounds instantiate the variable to, if they do. */
+    public Optional<ResolvedType> instantiation(InferenceVariable variable) {
+        return instantiationOf(variable).map(Instantiation::getProperType);
+    }
+
     /**
      * The candidate instantiation Ti of an inference variable αi:
      * <ul>
@@ -343,10 +368,17 @@ public class BoundSet {
                 .map(lowerBound -> lowerBound.get().getProperType())
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         if (!properLowerBounds.isEmpty()) {
+            // lub(L1, ..., Lk): a bound that is a subtype of another one does not change it
+            Set<ResolvedType> maximalLowerBounds = properLowerBounds.stream()
+                    .filter(bound -> properLowerBounds.stream()
+                            .noneMatch(other -> !other.equals(bound)
+                                    && TypeHelper.isSubtype(bound, other)
+                                    && !TypeHelper.isSubtype(other, bound)))
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
             return Optional.ofNullable(
-                    properLowerBounds.size() == 1
-                            ? properLowerBounds.iterator().next()
-                            : TypeHelper.leastUpperBound(properLowerBounds, typeSolver));
+                    maximalLowerBounds.size() == 1
+                            ? maximalLowerBounds.iterator().next()
+                            : TypeHelper.leastUpperBound(maximalLowerBounds, typeSolver));
         }
         Set<ResolvedType> properUpperBounds = bounds.stream()
                 .map(bound -> bound.isProperUpperBoundFor(variable))
@@ -386,7 +418,7 @@ public class BoundSet {
      * α <: T, where T is an inference variable β or a type that mentions β, α depends on the resolution of β. An
      * inference variable also depends on the variables that the ones it depends on depend on.
      */
-    private Set<InferenceVariable> dependenciesOf(List<InferenceVariable> variables) {
+    private Set<InferenceVariable> dependenciesOf(Collection<InferenceVariable> variables) {
         Set<InferenceVariable> dependencies = new LinkedHashSet<>(variables);
         Deque<InferenceVariable> toVisit = new ArrayDeque<>(variables);
         while (!toVisit.isEmpty()) {

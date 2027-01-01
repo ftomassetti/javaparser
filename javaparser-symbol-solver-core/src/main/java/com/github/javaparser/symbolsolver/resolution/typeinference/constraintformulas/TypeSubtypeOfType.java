@@ -98,6 +98,10 @@ public class TypeSubtypeOfType extends ConstraintFormula {
         //   - If T is any other class or interface type, then the constraint reduces to true if T is among the
         // supertypes of S, and false otherwise.
         if (T.isReferenceType()) {
+            if (T.asReferenceType().isJavaLangObject()) {
+                // every reference type is a subtype of Object, also the interfaces, that have no superclass
+                return ReductionResult.of(!S.isPrimitive() && !S.isVoid());
+            }
             Optional<ResolvedReferenceType> supertypeOfS =
                     TypeHelper.findSupertype(S, T.asReferenceType().getQualifiedName());
             if (!supertypeOfS.isPresent()) {

@@ -90,7 +90,7 @@ public class Issue1945Test extends AbstractResolutionTest {
         // the capture of the wildcard of HairType<?>
         resultsResolvedType.put("hairType.getRenderer()", "?");
         resultsResolvedType.put("sheep.getHairType().getRenderer().renderHair(sheep.getHairType(), sheep)", "void");
-        resultsResolvedType.put("sheep.getHairType().getRenderer()", "R");
+        resultsResolvedType.put("sheep.getHairType().getRenderer()", "?");
         resultsResolvedType.put("hairType.getRenderer().renderHair(hairType, sheep)", "void");
     }
 
