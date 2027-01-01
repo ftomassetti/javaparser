@@ -38,6 +38,8 @@ import com.github.javaparser.ast.visitor.GenericVisitorWithDefaults;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
+import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserFieldDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserVariableDeclaration;
@@ -52,14 +54,14 @@ import java.util.Optional;
  *     <li>the constant variables that are not declared in the sources, as {@code Integer.MAX_VALUE}.</li>
  * </ul>
  */
-class IntegralConstantEvaluator extends GenericVisitorWithDefaults<Optional<Integer>, Void> {
+public class IntegralConstantEvaluator extends GenericVisitorWithDefaults<Optional<Integer>, Void> {
 
     private final TypeSolver typeSolver;
 
     /**
      * @param typeSolver used to find the declaration of the variables, may be null: no variable has a value then
      */
-    IntegralConstantEvaluator(TypeSolver typeSolver) {
+    public IntegralConstantEvaluator(TypeSolver typeSolver) {
         this.typeSolver = typeSolver;
     }
 
@@ -219,6 +221,33 @@ class IntegralConstantEvaluator extends GenericVisitorWithDefaults<Optional<Inte
                 return Optional.of((int) (char) value);
             default:
                 return Optional.empty();
+        }
+    }
+
+    /**
+     * @param type byte, short or char
+     * @return true if the expression is a constant expression of type int whose value is representable in the type
+     *     (JLS §5.2)
+     */
+    public boolean isIntConstantRepresentableIn(
+            ResolvedType typeOfExpression, Expression expression, ResolvedPrimitiveType type) {
+        if (!ResolvedPrimitiveType.INT.equals(typeOfExpression)) {
+            return false;
+        }
+        Optional<Integer> value = evaluate(expression);
+        return value.isPresent() && isRepresentableIn(value.get(), type);
+    }
+
+    private static boolean isRepresentableIn(int value, ResolvedPrimitiveType type) {
+        switch (type) {
+            case BYTE:
+                return Byte.MIN_VALUE <= value && value <= Byte.MAX_VALUE;
+            case SHORT:
+                return Short.MIN_VALUE <= value && value <= Short.MAX_VALUE;
+            case CHAR:
+                return Character.MIN_VALUE <= value && value <= Character.MAX_VALUE;
+            default:
+                return false;
         }
     }
 }

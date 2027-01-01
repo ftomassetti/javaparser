@@ -269,4 +269,21 @@ public class JavassistInterfaceDeclaration extends AbstractTypeDeclaration
     public List<ResolvedConstructorDeclaration> getConstructors() {
         return Collections.emptyList();
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        JavassistInterfaceDeclaration that = (JavassistInterfaceDeclaration) o;
+        return ctClass.equals(that.ctClass);
+    }
+
+    @Override
+    public int hashCode() {
+        return ctClass.hashCode();
+    }
 }

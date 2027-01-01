@@ -50,7 +50,7 @@ public class Issue4710Test {
 
         MethodCallExpr call = cu.findFirst(MethodCallExpr.class).get();
         ResolvedMethodDeclaration resolvedMethod = call.resolve();
-        assertEquals(
-                "Test.test(java.lang.String, Foo<T>, java.lang.Object...)", resolvedMethod.getQualifiedSignature());
+        // Foo<Integer> is not a Foo<T>: only the first method is applicable, and javac invokes it
+        assertEquals("Test.test(java.lang.String, java.lang.Object...)", resolvedMethod.getQualifiedSignature());
     }
 }

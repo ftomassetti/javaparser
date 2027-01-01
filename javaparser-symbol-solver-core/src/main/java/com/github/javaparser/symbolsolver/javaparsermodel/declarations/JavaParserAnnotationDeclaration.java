@@ -152,4 +152,21 @@ public class JavaParserAnnotationDeclaration extends AbstractTypeDeclaration imp
     public Optional<Node> toAst() {
         return Optional.of(wrappedNode);
     }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        JavaParserAnnotationDeclaration that = (JavaParserAnnotationDeclaration) o;
+        return wrappedNode.equals(that.wrappedNode);
+    }
+
+    @Override
+    public int hashCode() {
+        return wrappedNode.hashCode();
+    }
 }

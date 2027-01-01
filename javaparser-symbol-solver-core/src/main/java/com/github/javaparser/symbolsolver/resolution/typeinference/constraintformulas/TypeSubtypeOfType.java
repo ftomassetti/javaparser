@@ -24,6 +24,7 @@ package com.github.javaparser.symbolsolver.resolution.typeinference.constraintfo
 import static com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper.isProperType;
 
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.types.ResolvedIntersectionType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -129,10 +130,19 @@ public class TypeSubtypeOfType extends ConstraintFormula {
         //     - Otherwise, the constraint reduces to true if S' and T' are the same primitive type, and false
         // otherwise.
         if (T.isArray()) {
-            if (!S.isArray()) {
+            // a type variable has the array types of its bounds as supertypes: the capture of ? extends T[]
+            ResolvedType arrayS = S.isTypeVariable()
+                    ? S.asTypeParameter().getBounds().stream()
+                            .filter(ResolvedTypeParameterDeclaration.Bound::isExtends)
+                            .map(ResolvedTypeParameterDeclaration.Bound::getType)
+                            .filter(ResolvedType::isArray)
+                            .findFirst()
+                            .orElse(S)
+                    : S;
+            if (!arrayS.isArray()) {
                 return ReductionResult.falseResult();
             }
-            ResolvedType componentOfS = S.asArrayType().getComponentType();
+            ResolvedType componentOfS = arrayS.asArrayType().getComponentType();
             ResolvedType componentOfT = T.asArrayType().getComponentType();
             if (componentOfS.isPrimitive() || componentOfT.isPrimitive()) {
                 return ReductionResult.of(componentOfS.equals(componentOfT));
