@@ -38,18 +38,28 @@ public class InvocationType {
     public static final DataKey<Optional<InvocationType>> OF_CALL = new DataKey<Optional<InvocationType>>() {};
 
     private final ResolvedMethodLikeDeclaration method;
+    private final List<ResolvedType> parameterTypes;
     private final List<ResolvedType> targetTypesOfArguments;
     private final ResolvedType returnType;
 
     public InvocationType(
-            ResolvedMethodLikeDeclaration method, List<ResolvedType> targetTypesOfArguments, ResolvedType returnType) {
+            ResolvedMethodLikeDeclaration method,
+            List<ResolvedType> parameterTypes,
+            List<ResolvedType> targetTypesOfArguments,
+            ResolvedType returnType) {
         this.method = method;
+        this.parameterTypes = parameterTypes;
         this.targetTypesOfArguments = targetTypesOfArguments;
         this.returnType = returnType;
     }
 
     public ResolvedMethodLikeDeclaration getMethod() {
         return method;
+    }
+
+    /** The types of the parameters of the method, in this invocation. */
+    public List<ResolvedType> getParameterTypes() {
+        return parameterTypes;
     }
 
     /** For each argument, the type of the parameter that receives it. */

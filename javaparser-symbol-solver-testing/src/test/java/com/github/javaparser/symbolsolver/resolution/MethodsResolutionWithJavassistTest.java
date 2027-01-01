@@ -65,14 +65,15 @@ public class MethodsResolutionWithJavassistTest extends AbstractResolutionTest {
 
         // node.accept((GenericVisitor) null, null);
         MethodUsage methodUsage1 = JavaParserFacade.get(typeSolver).solveMethodAsUsage(calls.get(0));
+        // R and A are inferred, the raw argument being accepted by an unchecked conversion
         assertEquals(
-                "com.github.javaparser.ast.visitor.GenericVisitor<R, A>",
+                "com.github.javaparser.ast.visitor.GenericVisitor<java.lang.Object, java.lang.Object>",
                 methodUsage1.getParamType(0).describe());
 
         // node.accept((VoidVisitor) null, null);
         MethodUsage methodUsage2 = JavaParserFacade.get(typeSolver).solveMethodAsUsage(calls.get(1));
         assertEquals(
-                "com.github.javaparser.ast.visitor.VoidVisitor<A>",
+                "com.github.javaparser.ast.visitor.VoidVisitor<java.lang.Object>",
                 methodUsage2.getParamType(0).describe());
     }
 }
