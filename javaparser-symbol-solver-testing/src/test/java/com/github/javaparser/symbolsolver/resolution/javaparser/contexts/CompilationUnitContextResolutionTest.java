@@ -259,20 +259,13 @@ class CompilationUnitContextResolutionTest extends AbstractResolutionTest {
         assertEquals(true, ref.isSolved());
         assertEquals("assertEquals", ref.getCorrespondingDeclaration().getName());
         assertEquals(2, ref.getCorrespondingDeclaration().getNumberOfParams());
+        // assertEquals(Object[], Object[]) is more specific than assertEquals(Object, Object) (JLS 15.12.2.5)
         assertEquals(
-                "java.lang.Object",
-                ref.getCorrespondingDeclaration()
-                        .getParam(0)
-                        .getType()
-                        .asReferenceType()
-                        .getQualifiedName());
+                "java.lang.Object[]",
+                ref.getCorrespondingDeclaration().getParam(0).getType().describe());
         assertEquals(
-                "java.lang.Object",
-                ref.getCorrespondingDeclaration()
-                        .getParam(1)
-                        .getType()
-                        .asReferenceType()
-                        .getQualifiedName());
+                "java.lang.Object[]",
+                ref.getCorrespondingDeclaration().getParam(1).getType().describe());
     }
 
     /**

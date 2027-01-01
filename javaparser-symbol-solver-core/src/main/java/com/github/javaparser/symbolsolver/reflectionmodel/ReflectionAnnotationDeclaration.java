@@ -130,8 +130,7 @@ public class ReflectionAnnotationDeclaration extends AbstractTypeDeclaration
 
     @Override
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {
-        // TODO #1838
-        throw new UnsupportedOperationException();
+        return reflectionClassAdapter.getDeclaredMethods();
     }
 
     @Override
@@ -195,7 +194,7 @@ public class ReflectionAnnotationDeclaration extends AbstractTypeDeclaration
     @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             final String name, final List<ResolvedType> argumentsTypes, final boolean staticOnly) {
-        return ReflectionMethodResolutionLogic.solveMethod(name, argumentsTypes, staticOnly, typeSolver, this, clazz);
+        return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
     }
 
     @Override

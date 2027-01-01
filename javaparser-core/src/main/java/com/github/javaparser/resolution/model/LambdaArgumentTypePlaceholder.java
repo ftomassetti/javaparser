@@ -32,7 +32,12 @@ import java.util.function.Supplier;
  * calculated.
  *
  * @author Federico Tomassetti
+ *
+ * @deprecated a lambda or a method reference passed as an argument is typed by the inference of the call
+ *     (JLS 18.5), in {@code com.github.javaparser.symbolsolver.resolution.typeinference}: no placeholder stands for
+ *     it. This class is no longer used, the types no longer recognise it, and it will be removed in 4.0.
  */
+@Deprecated
 public class LambdaArgumentTypePlaceholder implements ResolvedType {
 
     private int pos;

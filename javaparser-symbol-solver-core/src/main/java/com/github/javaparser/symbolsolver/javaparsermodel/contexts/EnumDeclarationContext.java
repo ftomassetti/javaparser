@@ -28,11 +28,11 @@ import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumConstantDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import java.util.List;
 
 /**
@@ -78,7 +78,7 @@ public class EnumDeclarationContext extends AbstractJavaParserContext<EnumDeclar
         // values() and valueOf(String) are members of the enum although nothing declares them in the AST
         // (JLS 8.9.3), and the declaration is what knows about them.
         SymbolReference<ResolvedMethodDeclaration> implicitMember =
-                MethodResolutionLogic.solveMethodInType(getDeclaration(), name, argumentsTypes, staticOnly);
+                MemberResolutionLogic.solveMethodInType(getDeclaration(), name, argumentsTypes, staticOnly);
         if (implicitMember.isSolved()) {
             return implicitMember;
         }

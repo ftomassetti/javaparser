@@ -197,7 +197,7 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
     @Deprecated
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
-        return JavassistUtils.solveMethod(name, argumentsTypes, staticOnly, typeSolver, this, ctClass);
+        return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
     }
 
     public ResolvedType getUsage(Node node) {
@@ -206,6 +206,7 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public boolean canBeAssignedTo(ResolvedReferenceTypeDeclaration other) {
+        // only for the deprecated LambdaArgumentTypePlaceholder: to be removed with it in 4.0
         if (other instanceof LambdaArgumentTypePlaceholder) {
             return isFunctionalInterface();
         }

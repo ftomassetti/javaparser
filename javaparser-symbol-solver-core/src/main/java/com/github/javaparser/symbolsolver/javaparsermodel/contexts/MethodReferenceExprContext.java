@@ -38,9 +38,6 @@ import java.util.Optional;
 
 public class MethodReferenceExprContext extends ExpressionContext<MethodReferenceExpr> {
 
-    /** In a list of parameter types whose first one is the receiver, the index of the first argument. */
-    private static final int RECEIVER_AND_FIRST_ARGUMENT = 1;
-
     ///
     /// Constructors
     ///

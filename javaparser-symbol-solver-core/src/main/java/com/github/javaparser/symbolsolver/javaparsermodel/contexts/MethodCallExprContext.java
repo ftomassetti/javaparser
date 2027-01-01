@@ -39,7 +39,6 @@ import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.*;
 import com.github.javaparser.symbolsolver.javaparsermodel.AccessControl;
@@ -149,7 +148,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
 
         for (ResolvedReferenceType receiverType : receiverTypes) {
             SymbolReference<ResolvedMethodDeclaration> res =
-                    MethodResolutionLogic.solveMethodInType(receiverType, name, argumentsTypes, false);
+                    MemberResolutionLogic.solveMethodInType(receiverType, name, argumentsTypes, false);
             // The declarations of an interface look up the methods of Object too, the protected ones included
             if (res.isSolved()
                     && JavaParserFacade.isMemberOfReceivers(res.getCorrespondingDeclaration(), receiverTypes)) {
@@ -210,12 +209,10 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     /** The methods with that name that the type declares or inherits, each one once. */
     private List<ResolvedMethodDeclaration> membersNamed(
             ResolvedReferenceTypeDeclaration type, String name, boolean staticOnly) {
-        List<ResolvedMethodDeclaration> members =
-                MemberResolutionLogic.collectCandidateMembers(type, name, Collections.emptyList(), staticOnly);
+        List<ResolvedMethodDeclaration> members = MemberResolutionLogic.collectCandidateMembers(type, name, staticOnly);
         if (members.isEmpty() && type.isInterface() && !staticOnly) {
             // an interface has the public methods of Object as members (JLS §9.2)
-            members = MemberResolutionLogic.collectCandidateMembers(
-                    typeSolver.getSolvedJavaLangObject(), name, Collections.emptyList(), false);
+            members = MemberResolutionLogic.collectCandidateMembers(typeSolver.getSolvedJavaLangObject(), name, false);
         }
         Map<String, ResolvedMethodDeclaration> distinct = new LinkedHashMap<>();
         members.stream()
