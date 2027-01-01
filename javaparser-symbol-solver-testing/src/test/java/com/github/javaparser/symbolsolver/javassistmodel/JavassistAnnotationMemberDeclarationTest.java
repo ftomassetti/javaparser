@@ -21,6 +21,8 @@
 
 package com.github.javaparser.symbolsolver.javassistmodel;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.AssociableToAST;
@@ -32,6 +34,7 @@ import javassist.ClassPool;
 import javassist.CtClass;
 import javassist.CtMethod;
 import javassist.NotFoundException;
+import org.junit.jupiter.api.Test;
 
 class JavassistAnnotationMemberDeclarationTest implements ResolvedAnnotationMemberDeclarationTest {
 
@@ -56,5 +59,14 @@ class JavassistAnnotationMemberDeclarationTest implements ResolvedAnnotationMemb
     @Override
     public String getCanonicalNameOfExpectedType(ResolvedValueDeclaration resolvedDeclaration) {
         return "java.lang.StringBuilder";
+    }
+
+    @Test
+    void theTypeOfAnElementCanBeAnArray() throws NotFoundException {
+        CtMethod value =
+                ClassPool.getDefault().getCtClass("java.lang.annotation.Target").getDeclaredMethod("value");
+        JavassistAnnotationMemberDeclaration element =
+                new JavassistAnnotationMemberDeclaration(value, new ReflectionTypeSolver());
+        assertEquals("java.lang.annotation.ElementType[]", element.getType().describe());
     }
 }

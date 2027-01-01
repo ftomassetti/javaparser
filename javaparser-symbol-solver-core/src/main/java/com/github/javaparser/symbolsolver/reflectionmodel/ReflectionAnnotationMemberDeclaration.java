@@ -26,10 +26,6 @@ import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedAnnotationMemberDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
-import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
@@ -110,16 +106,7 @@ public class ReflectionAnnotationMemberDeclaration implements ResolvedAnnotation
 
     @Override
     public ResolvedType getType() {
-        Class returnType = annotationMember.getReturnType();
-        if (returnType.isPrimitive()) {
-            return ResolvedPrimitiveType.byName(returnType.getName());
-        }
-        SymbolReference<ResolvedReferenceTypeDeclaration> rrtd = typeSolver.tryToSolveType(returnType.getName());
-        if (rrtd.isSolved()) {
-            return new ReferenceTypeImpl(rrtd.getCorrespondingDeclaration());
-        }
-        throw new UnsupportedOperationException(String.format(
-                "Obtaining the type of the annotation member %s is not supported yet.", annotationMember.getName()));
+        return ReflectionFactory.typeUsageFor(annotationMember.getGenericReturnType(), typeSolver);
     }
 
     @Override

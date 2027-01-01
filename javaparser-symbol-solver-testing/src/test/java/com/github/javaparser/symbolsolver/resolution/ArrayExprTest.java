@@ -107,6 +107,20 @@ class ArrayExprTest {
                 typesOfArrayInitializers("class A { Object a = new int[][] {{1}}; }"));
     }
 
+    @Test
+    void anArrayInitializerHasTheTypeOfTheAnnotationElementItIsTheValueOf() {
+        assertEquals(
+                Arrays.asList("java.lang.String[]"),
+                typesOfArrayInitializers("@SuppressWarnings({\"unchecked\"}) class A { }"));
+        assertEquals(
+                Arrays.asList("java.lang.annotation.ElementType[]"),
+                typesOfArrayInitializers(
+                        "@java.lang.annotation.Target(value = {java.lang.annotation.ElementType.TYPE}) @interface A { }"));
+        assertEquals(
+                Arrays.asList("int[]"),
+                typesOfArrayInitializers("@interface Ids { int[] ids(); } @Ids(ids = {1, 2}) class A { }"));
+    }
+
     /** The types of the array initializers of the code, in the order of the source. */
     private static List<String> typesOfArrayInitializers(String code) {
         ParserConfiguration parserConfiguration = new ParserConfiguration();
