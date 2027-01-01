@@ -27,6 +27,7 @@ import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.FalseBound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.SameAsBound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.SubtypeOfBound;
@@ -366,7 +367,10 @@ public class BoundSet {
                 }
                 candidates = candidates.withBound(new SameAsBound(variable, candidate.get()));
             }
-            current = current.incorporate(candidates, typeSolver);
+            BoundSet withCandidates = current.incorporate(candidates, typeSolver);
+            current = withCandidates.containsFalse()
+                    ? current.incorporate(current.freshTypeVariablesFor(next), typeSolver)
+                    : withCandidates;
         }
         return Optional.empty();
     }
@@ -414,6 +418,22 @@ public class BoundSet {
             return Optional.of(new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_RUNTIME_EXCEPTION)));
         }
         return properUpperBounds.isEmpty() ? Optional.empty() : Optional.of(TypeHelper.glb(properUpperBounds));
+    }
+
+    /**
+     * The second way of §18.4, when the candidate instantiations contradict the bounds, as Object for α in
+     * {@code α <: Enum<α>}: each variable is a fresh type variable with the bounds of the variable.
+     *
+     * <p>The type parameter that α stands for is taken as that type variable: its bounds are those that the
+     * declaration gives to α. The other bounds of α are not given to it.
+     */
+    private BoundSet freshTypeVariablesFor(Set<InferenceVariable> variables) {
+        BoundSet instantiations = BoundSet.empty();
+        for (InferenceVariable variable : variables) {
+            instantiations = instantiations.withBound(
+                    new SameAsBound(variable, new ResolvedTypeVariable(variable.getTypeParameterDeclaration())));
+        }
+        return instantiations;
     }
 
     private static boolean isExceptionThrowableOrObject(ResolvedType type) {
