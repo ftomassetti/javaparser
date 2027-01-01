@@ -704,6 +704,31 @@ public abstract class ResolvedReferenceType
         return new ArrayList<ResolvedType>();
     }
 
+    /**
+     * Each type argument that is a wildcard is replaced by a fresh type variable (JLS §5.1.10). A raw type and a
+     * type without wildcards among its arguments are left as they are.
+     */
+    @Override
+    public ResolvedType capture() {
+        List<ResolvedType> typeArguments = typeParametersValues();
+        if (typeArguments.stream().noneMatch(ResolvedType::isWildcard)) {
+            return this;
+        }
+        List<ResolvedTypeParameterDeclaration> typeParameters = typeDeclaration.getTypeParameters();
+        List<ResolvedCapturedType> capturedTypes = new ArrayList<>();
+        for (int i = 0; i < typeArguments.size(); i++) {
+            if (typeArguments.get(i).isWildcard()) {
+                ResolvedCapturedType capturedType =
+                        new ResolvedCapturedType(typeArguments.get(i).asWildcard(), typeParameters.get(i));
+                capturedTypes.add(capturedType);
+                typeArguments.set(i, capturedType);
+            }
+        }
+        ResolvedReferenceType capturedParameterization = create(typeDeclaration, typeArguments);
+        capturedTypes.forEach(capturedType -> capturedType.setCapturedParameterization(capturedParameterization));
+        return capturedParameterization;
+    }
+
     private boolean isJavaObject(ResolvedType rt) {
         return rt != null && rt.isReferenceType() && rt.asReferenceType().isJavaLangObject();
     }
