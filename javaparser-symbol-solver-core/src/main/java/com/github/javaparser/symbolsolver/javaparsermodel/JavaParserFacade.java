@@ -527,11 +527,9 @@ public class JavaParserFacade {
      * protected {@code clone()}, are not members then; callers drop them with
      * {@link #isMemberOfReceivers(ResolvedMethodDeclaration, Collection)}. The result is therefore never empty.
      * <p>
-     * Approximation: {@code ? super X} is reduced to {@code X}, which is lenient. By capture conversion (JLS §5.1.10)
-     * such a scope has the type of a fresh type variable whose upper bound is the bound declared for the type
-     * parameter, usually {@code Object}, and {@code X} is only its lower bound, so the members of {@code X} are not
-     * members of the scope. For example, {@code l.get(0).run()} on a {@code List<? super Runnable> l} resolves
-     * here, while javac rejects it.
+     * Approximation: a wildcard {@code ? super X} is reduced to {@code X}, which is lenient. The type of an
+     * expression is captured (JLS §5.1.10) and has a type variable in its place, whose members are only those of its
+     * upper bounds.
      */
     public Collection<ResolvedReferenceType> findReceiverTypes(ResolvedType type) {
         Collection<ResolvedReferenceType> result = collectReceiverTypes(type);
@@ -564,7 +562,9 @@ public class JavaParserFacade {
             Collection<ResolvedReferenceType> result = new ArrayList<>();
             for (ResolvedTypeParameterDeclaration.Bound bound :
                     type.asTypeParameter().getBounds()) {
-                result.addAll(collectReceiverTypes(bound.getType()));
+                if (bound.isExtends()) {
+                    result.addAll(collectReceiverTypes(bound.getType().capture()));
+                }
             }
             return result;
         }

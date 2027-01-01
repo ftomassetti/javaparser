@@ -240,12 +240,18 @@ public class MethodResolutionLogic {
             boolean isAssignableWithoutSubstitution = expectedDeclaredType.isAssignableBy(actualArgumentType)
                     || (methodDeclaration.getParam(i).isVariadic()
                             && convertToVariadicParameter(expectedDeclaredType).isAssignableBy(actualArgumentType));
+            // The supertypes of a captured type variable are those of its upper bound
+            ResolvedType supertypeOfArgument = actualArgumentType instanceof ResolvedCapturedType
+                    ? ((ResolvedCapturedType) actualArgumentType)
+                            .getUpperBound()
+                            .capture()
+                    : actualArgumentType;
             if (!isAssignableWithoutSubstitution
                     && expectedDeclaredType.isReferenceType()
-                    && actualArgumentType.isReferenceType()) {
+                    && supertypeOfArgument.isReferenceType()) {
                 isAssignableWithoutSubstitution = isAssignableMatchTypeParameters(
                         expectedDeclaredType.asReferenceType(),
-                        actualArgumentType.asReferenceType(),
+                        supertypeOfArgument.asReferenceType(),
                         matchedParameters);
             }
             if (!isAssignableWithoutSubstitution) {

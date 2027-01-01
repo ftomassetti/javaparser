@@ -90,14 +90,14 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
             if (typeOfScope.isArray() && ARRAY_LENGTH_FIELD_NAME.equals(name)) {
                 return Optional.of(new Value(ResolvedPrimitiveType.INT, ARRAY_LENGTH_FIELD_NAME));
             }
-            if (typeOfScope.isReferenceType()) {
-                return solveSymbolAsValue(name, typeOfScope.asReferenceType());
+            if (!typeOfScope.isReference() && !typeOfScope.isConstraint()) {
+                return Optional.empty();
             }
-            if (typeOfScope.isConstraint()) {
-                return solveSymbolAsValue(
-                        name, typeOfScope.asConstraintType().getBound().asReferenceType());
-            }
-            return Optional.empty();
+            return JavaParserFacade.get(typeSolver).findReceiverTypes(typeOfScope).stream()
+                    .map(receiverType -> solveSymbolAsValue(name, receiverType))
+                    .filter(Optional::isPresent)
+                    .map(Optional::get)
+                    .findFirst();
         }
         return super.solveSymbolAsValue(name);
     }
