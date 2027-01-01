@@ -45,6 +45,7 @@ import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclar
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.resolution.typeinference.FunctionType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import java.util.Optional;
 import java.util.stream.Stream;
@@ -64,8 +65,8 @@ public class TargetType {
     /**
      * @return the target type of the expression, or empty when the expression is not in an assignment context or an
      *     invocation context (JLS §5.2, §5.3), or when its context is one of those not supported yet: an argument
-     *     whose parameter depends on the inference made for the enclosing invocation, a variable arity argument,
-     *     the body of a lambda and a variable declared with {@code var}
+     *     whose parameter depends on the inference made for the enclosing invocation, a variable arity argument
+     *     and a variable declared with {@code var}
      */
     Optional<ResolvedType> of(Expression expression) {
         Node parent = demandParentNode(expression);
@@ -113,9 +114,11 @@ public class TargetType {
             return isAssignedValue ? Optional.of(facade.getType(assignment.getTarget())) : Optional.empty();
         }
         if (parent instanceof ReturnStmt) {
-            return returnTypeOfEnclosingMethod((ReturnStmt) parent);
+            return returnTypeOfEnclosingMethodOrLambda((ReturnStmt) parent);
         }
-        return Optional.empty();
+        boolean isBodyOfLambda = parent instanceof ExpressionStmt
+                && parent.getParentNode().filter(LambdaExpr.class::isInstance).isPresent();
+        return isBodyOfLambda ? returnTypeOf((LambdaExpr) demandParentNode(parent)) : Optional.empty();
     }
 
     /**
@@ -204,12 +207,21 @@ public class TargetType {
                 || (parent instanceof ConditionalExpr && ((ConditionalExpr) parent).getCondition() != expression);
     }
 
-    private Optional<ResolvedType> returnTypeOfEnclosingMethod(ReturnStmt returnStmt) {
-        return returnStmt
+    private Optional<ResolvedType> returnTypeOfEnclosingMethodOrLambda(ReturnStmt returnStmt) {
+        Node enclosing = returnStmt
                 .findAncestor(node -> node instanceof MethodDeclaration || node instanceof LambdaExpr, Node.class)
-                .filter(node -> node instanceof MethodDeclaration)
-                .map(node -> facade.convertToUsage(((MethodDeclaration) node).getType()))
-                // a value returned by a void method: the code is not valid, and there is no target type
+                .orElseThrow(() -> new IllegalStateException("A return statement is in a method or in a lambda"));
+        return enclosing instanceof LambdaExpr
+                ? returnTypeOf((LambdaExpr) enclosing)
+                : Optional.of(facade.convertToUsage(((MethodDeclaration) enclosing).getType()))
+                        // a value returned by a void method: the code is not valid, and there is no target type
+                        .filter(returnType -> !returnType.isVoid());
+    }
+
+    /** The return type of the function type of the lambda: what its body is assigned to (JLS §15.27.3). */
+    private Optional<ResolvedType> returnTypeOf(LambdaExpr lambda) {
+        return FunctionType.of(facade.getType(lambda))
+                .map(FunctionType::getReturnType)
                 .filter(returnType -> !returnType.isVoid());
     }
 

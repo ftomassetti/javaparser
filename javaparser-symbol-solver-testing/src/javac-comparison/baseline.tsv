@@ -19,8 +19,7 @@ commons-lang	TYPE	CharLiteralExpr	ok	606
 commons-lang	TYPE	ClassExpr	ok	63
 commons-lang	TYPE	ClassOrInterfaceType	n/a	15
 commons-lang	TYPE	ClassOrInterfaceType	ok	11185
-commons-lang	TYPE	ConditionalExpr	ok	318
-commons-lang	TYPE	ConditionalExpr	wrong	1
+commons-lang	TYPE	ConditionalExpr	ok	319
 commons-lang	TYPE	DoubleLiteralExpr	ok	60
 commons-lang	TYPE	EnclosedExpr	ok	245
 commons-lang	TYPE	FieldAccessExpr	ok	2052
@@ -60,8 +59,7 @@ guava	TYPE	CharLiteralExpr	ok	249
 guava	TYPE	ClassExpr	ok	159
 guava	TYPE	ClassOrInterfaceType	n/a	124
 guava	TYPE	ClassOrInterfaceType	ok	50873
-guava	TYPE	ConditionalExpr	ok	712
-guava	TYPE	ConditionalExpr	wrong	1
+guava	TYPE	ConditionalExpr	ok	713
 guava	TYPE	DoubleLiteralExpr	ok	106
 guava	TYPE	EnclosedExpr	ok	1547
 guava	TYPE	FieldAccessExpr	n/a	40
@@ -70,8 +68,8 @@ guava	TYPE	InstanceOfExpr	ok	629
 guava	TYPE	IntegerLiteralExpr	ok	6769
 guava	TYPE	LambdaExpr	ok	202
 guava	TYPE	LongLiteralExpr	ok	271
-guava	TYPE	MethodCallExpr	ok	25322
-guava	TYPE	MethodCallExpr	wrong	4
+guava	TYPE	MethodCallExpr	ok	25323
+guava	TYPE	MethodCallExpr	wrong	3
 guava	TYPE	MethodReferenceExpr	ok	167
 guava	TYPE	NameExpr	n/a	22
 guava	TYPE	NameExpr	ok	49484
@@ -102,8 +100,7 @@ jool	TYPE	CastExpr	ok	247
 jool	TYPE	CharLiteralExpr	ok	1
 jool	TYPE	ClassExpr	ok	1
 jool	TYPE	ClassOrInterfaceType	ok	46128
-jool	TYPE	ConditionalExpr	ok	339
-jool	TYPE	ConditionalExpr	wrong	4
+jool	TYPE	ConditionalExpr	ok	343
 jool	TYPE	DoubleLiteralExpr	ok	24
 jool	TYPE	EnclosedExpr	ok	348
 jool	TYPE	FieldAccessExpr	ok	5809
@@ -111,10 +108,8 @@ jool	TYPE	InstanceOfExpr	ok	34
 jool	TYPE	IntegerLiteralExpr	ok	619
 jool	TYPE	LambdaExpr	ok	2523
 jool	TYPE	LongLiteralExpr	ok	37
-jool	TYPE	MethodCallExpr	ok	11449
-jool	TYPE	MethodCallExpr	wrong	5
-jool	TYPE	MethodReferenceExpr	ok	166
-jool	TYPE	MethodReferenceExpr	wrong	4
+jool	TYPE	MethodCallExpr	ok	11454
+jool	TYPE	MethodReferenceExpr	ok	170
 jool	TYPE	NameExpr	ok	31027
 jool	TYPE	NullLiteralExpr	ok	405
 jool	TYPE	ObjectCreationExpr	ok	971

@@ -725,7 +725,9 @@ public class TypeInference {
             boolean sameArity = receivers == 0 || receivers == RECEIVER_AND_FIRST_ARGUMENT;
             for (int i = 0; sameArity && i < method.getNoParams(); i++) {
                 ResolvedType F = theta.apply(method.getParamType(i));
-                bounds = incorporated(new TypeCompatibleWithType(typeSolver, Ps.get(i + receivers), F));
+                // as the type of an argument expression (§15.13.1), which is captured
+                ResolvedType P = capture(Ps.get(i + receivers));
+                bounds = incorporated(new TypeCompatibleWithType(typeSolver, P, F));
             }
             return theta.apply(method.returnType());
         }
