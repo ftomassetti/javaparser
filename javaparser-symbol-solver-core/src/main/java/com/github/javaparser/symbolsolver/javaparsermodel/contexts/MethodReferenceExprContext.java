@@ -27,13 +27,14 @@ import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.AccessControl;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.resolution.typeinference.FunctionType;
+import com.github.javaparser.symbolsolver.resolution.typeinference.MethodChoice;
 import java.util.*;
+import java.util.Optional;
 
 public class MethodReferenceExprContext extends ExpressionContext<MethodReferenceExpr> {
 
@@ -92,17 +93,23 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
 
         argumentsTypes.addAll(inferArgumentTypes());
 
-        for (ResolvedReferenceTypeDeclaration rrtd : findTypeDeclarations(Optional.of(wrappedNode.getScope()))) {
-            SymbolReference<ResolvedConstructorDeclaration> resAttempt = ConstructorResolutionLogic.findMostApplicable(
-                    AccessControl.accessibleConstructors(rrtd.getConstructors(), wrappedNode),
-                    argumentsTypes,
-                    typeSolver);
-            if (resAttempt.isSolved()) {
-                return resAttempt;
-            }
+        ResolvedType created = JavaParserFacade.get(typeSolver).getType(wrappedNode.getScope());
+        Optional<ResolvedReferenceTypeDeclaration> typeDeclaration =
+                created.isReferenceType() ? created.asReferenceType().getTypeDeclaration() : Optional.empty();
+        if (!typeDeclaration.isPresent()) {
+            return SymbolReference.unsolved();
         }
-
-        return SymbolReference.unsolved();
+        // ArrayList::new infers the type arguments of the class, ArrayList<String>::new gives them (JLS §15.13.1)
+        boolean inferTypeArguments = created.asReferenceType().isRawType();
+        return new MethodChoice(typeSolver)
+                .ofConstructor(
+                        argumentsTypes,
+                        created.asReferenceType(),
+                        inferTypeArguments,
+                        AccessControl.accessibleConstructors(
+                                typeDeclaration.get().getConstructors(), wrappedNode))
+                .map(SymbolReference::solved)
+                .orElseGet(SymbolReference::unsolved);
     }
 
     ///

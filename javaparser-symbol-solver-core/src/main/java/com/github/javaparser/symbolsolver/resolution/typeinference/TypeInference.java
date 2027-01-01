@@ -22,8 +22,10 @@
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
 import com.github.javaparser.ast.DataKey;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.ReturnStmt;
+import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
@@ -129,41 +131,27 @@ public class TypeInference {
      * a lambda determines has no resolution yet.</li>
      * </ul>
      *
-     * @param receiver the type the method is invoked on, as a parameterization of the type that declares it
+     * @param typeArguments the type arguments that the invocation gives for the type parameters of the method
      */
     boolean isApplicable(
-            MethodCallExpr call,
-            ResolvedMethodDeclaration method,
-            Optional<ResolvedReferenceType> receiver,
+            List<Expression> arguments,
+            Optional<NodeList<Type>> typeArguments,
+            Candidate candidate,
             boolean variableArity) {
-        return new Inference().isApplicable(call, method, receiver, variableArity);
+        return new Inference().isApplicable(arguments, typeArguments, candidate, variableArity);
     }
 
-    /**
-     * Whether the method is applicable to arguments of the given types, as for a method reference (§15.13.1).
-     *
-     * @param receiver the type the method is invoked on, as a parameterization of the type that declares it
-     */
-    boolean isApplicable(
-            List<ResolvedType> argumentTypes,
-            ResolvedMethodLikeDeclaration method,
-            Optional<ResolvedReferenceType> receiver,
-            boolean variableArity) {
-        return new Inference().isApplicable(argumentTypes, method, receiver, variableArity);
+    /** Whether the method is applicable to arguments of the given types, as for a method reference (§15.13.1). */
+    boolean isApplicable(List<ResolvedType> argumentTypes, Candidate candidate, boolean variableArity) {
+        return new Inference().isApplicable(argumentTypes, candidate, variableArity);
     }
 
     /**
      * Whether m1 is more specific than m2 for an invocation with n arguments (§15.12.2.5, §18.5.4): each type of a
      * parameter of m1 is a subtype of the type of the parameter of m2, for some type arguments of m2.
      */
-    boolean isMoreSpecific(
-            ResolvedMethodLikeDeclaration m1,
-            Optional<ResolvedReferenceType> receiverOfM1,
-            ResolvedMethodLikeDeclaration m2,
-            Optional<ResolvedReferenceType> receiverOfM2,
-            int n,
-            boolean variableArity) {
-        return new Inference().isMoreSpecific(m1, receiverOfM1, m2, receiverOfM2, n, variableArity);
+    boolean isMoreSpecific(Candidate m1, Candidate m2, int n, boolean variableArity) {
+        return new Inference().isMoreSpecific(m1, m2, n, variableArity);
     }
 
     private ResolvedType object() {
@@ -314,8 +302,8 @@ public class TypeInference {
                 return Optional.empty();
             }
             ResolvedMethodDeclaration method = solved.getCorrespondingDeclaration();
-            boolean variableArity = call.findData(MethodChoice.BY_VARIABLE_ARITY)
-                    .orElseGet(() -> isVariableArity(method, call.getArguments()));
+            boolean variableArity =
+                    call.findData(MethodChoice.BY_VARIABLE_ARITY).orElse(false);
             return Optional.of(add(call, method, receiverOf(method, call), variableArity));
         }
 
@@ -325,19 +313,39 @@ public class TypeInference {
                 ResolvedMethodDeclaration method,
                 Optional<ResolvedReferenceType> receiver,
                 boolean variableArity) {
-            boolean inferTypeArguments = !call.getTypeArguments().isPresent();
-            List<ResolvedTypeParameterDeclaration> Ps =
-                    inferTypeArguments ? method.getTypeParameters() : Collections.emptyList();
-            Site site = new Site(call, method, InferenceVariable.instantiate(Ps));
-            UnaryOperator<ResolvedType> theta = theta(Ps, site.alphas, receiver);
-            UnaryOperator<ResolvedType> thetaAndTypeArguments =
-                    inferTypeArguments ? theta : type -> theta.apply(withExplicitTypeArguments(type, method, call));
-            declare(Ps, site.alphas, theta, typeParameter -> appearInThrowsClause(typeParameter, method));
+            Candidate candidate = new Candidate(method, receiver);
+            Site site = new Site(call, method, alphasOf(candidate, call.getTypeArguments()));
+            UnaryOperator<ResolvedType> theta = theta(candidate, call.getTypeArguments(), site.alphas);
             // getClass() and the signature polymorphic methods do not return their declared type
-            site.returnType = facade.returnTypeGivenByTheCall(call, method)
-                    .orElseGet(() -> thetaAndTypeArguments.apply(method.getReturnType()));
-            constrainArguments(site, call.getArguments(), thetaAndTypeArguments, variableArity);
+            site.returnType =
+                    facade.returnTypeGivenByTheCall(call, method).orElseGet(() -> theta.apply(method.getReturnType()));
+            constrainArguments(site, call.getArguments(), theta, variableArity);
             return site;
+        }
+
+        /** The inference variables α1, ..., αp of the type parameters to infer, with their bounds (§18.1.3). */
+        private List<InferenceVariable> alphasOf(Candidate candidate, Optional<NodeList<Type>> typeArguments) {
+            List<ResolvedTypeParameterDeclaration> Ps = candidate.typeParameters(!typeArguments.isPresent());
+            List<InferenceVariable> alphas = InferenceVariable.instantiate(Ps);
+            declare(
+                    Ps,
+                    alphas,
+                    theta(Ps, alphas, candidate.receiver),
+                    typeParameter -> appearInThrowsClause(typeParameter, candidate.method));
+            return alphas;
+        }
+
+        /**
+         * θ = [P1:=α1, ..., Pp:=αp], on types taken as members of the type the method is invoked on, and with the
+         * type arguments that the invocation gives.
+         */
+        private UnaryOperator<ResolvedType> theta(
+                Candidate candidate, Optional<NodeList<Type>> typeArguments, List<InferenceVariable> alphas) {
+            UnaryOperator<ResolvedType> theta =
+                    theta(candidate.typeParameters(!typeArguments.isPresent()), alphas, candidate.receiver);
+            return typeArguments.isPresent()
+                    ? type -> theta.apply(withExplicitTypeArguments(type, candidate.method, typeArguments.get()))
+                    : theta;
         }
 
         /** θ = [P1:=α1, ..., Pp:=αp], on types taken as members of the type the method is invoked on. */
@@ -364,12 +372,17 @@ public class TypeInference {
         }
 
         boolean isApplicable(
-                MethodCallExpr call,
-                ResolvedMethodDeclaration method,
-                Optional<ResolvedReferenceType> receiver,
+                List<Expression> arguments,
+                Optional<NodeList<Type>> typeArguments,
+                Candidate candidate,
                 boolean variableArity) {
             forApplicability = true;
-            add(call, method, receiver, variableArity);
+            UnaryOperator<ResolvedType> theta = theta(candidate, typeArguments, alphasOf(candidate, typeArguments));
+            List<ResolvedType> Fs = formalParameterTypes(candidate.method, arguments.size(), variableArity)
+                    .orElseThrow(() -> new IllegalArgumentException(candidate.method.getName()));
+            for (int i = 0; i < arguments.size(); i++) {
+                constrain(arguments.get(i), theta.apply(Fs.get(i)));
+            }
             while (!functionalArguments.isEmpty() && !bounds.containsFalse()) {
                 FunctionalArgument argument = functionalArguments.poll();
                 if (isPertinentToApplicability(argument)) {
@@ -406,19 +419,14 @@ public class TypeInference {
                     && bounds.resolve(variables, typeSolver).isPresent();
         }
 
-        boolean isApplicable(
-                List<ResolvedType> argumentTypes,
-                ResolvedMethodLikeDeclaration method,
-                Optional<ResolvedReferenceType> receiver,
-                boolean variableArity) {
-            Optional<List<ResolvedType>> Fs = formalParameterTypes(method, argumentTypes.size(), variableArity);
+        boolean isApplicable(List<ResolvedType> argumentTypes, Candidate candidate, boolean variableArity) {
+            Optional<List<ResolvedType>> Fs =
+                    formalParameterTypes(candidate.method, argumentTypes.size(), variableArity);
             if (!Fs.isPresent()) {
                 return false;
             }
-            List<ResolvedTypeParameterDeclaration> Ps = method.getTypeParameters();
-            List<InferenceVariable> alphas = InferenceVariable.instantiate(Ps);
-            UnaryOperator<ResolvedType> theta = theta(Ps, alphas, receiver);
-            declare(Ps, alphas, theta, typeParameter -> false);
+            UnaryOperator<ResolvedType> theta =
+                    theta(candidate, Optional.empty(), alphasOf(candidate, Optional.empty()));
             for (int i = 0; i < argumentTypes.size(); i++) {
                 ResolvedType F = theta.apply(Fs.get().get(i));
                 bounds = incorporated(new TypeCompatibleWithType(typeSolver, capture(argumentTypes.get(i)), F));
@@ -426,25 +434,20 @@ public class TypeInference {
             return !bounds.containsFalse();
         }
 
-        boolean isMoreSpecific(
-                ResolvedMethodLikeDeclaration m1,
-                Optional<ResolvedReferenceType> receiverOfM1,
-                ResolvedMethodLikeDeclaration m2,
-                Optional<ResolvedReferenceType> receiverOfM2,
-                int n,
-                boolean variableArity) {
+        boolean isMoreSpecific(Candidate m1, Candidate m2, int n, boolean variableArity) {
             // By variable arity invocation, the variable arity parameters are compared too when the invocation has
             // no argument for them (§15.12.2.5)
-            int k = variableArity ? Math.max(n, Math.max(m1.getNumberOfParams(), m2.getNumberOfParams())) : n;
-            List<ResolvedType> Ss = formalParameterTypes(m1, k, variableArity).get();
-            List<ResolvedType> Ts = formalParameterTypes(m2, k, variableArity).get();
-            List<ResolvedTypeParameterDeclaration> Ps = m2.getTypeParameters();
-            List<InferenceVariable> alphas = InferenceVariable.instantiate(Ps);
-            UnaryOperator<ResolvedType> theta = theta(Ps, alphas, receiverOfM2);
-            declare(Ps, alphas, theta, typeParameter -> false);
+            int k = variableArity
+                    ? Math.max(n, Math.max(m1.method.getNumberOfParams(), m2.method.getNumberOfParams()))
+                    : n;
+            List<ResolvedType> Ss =
+                    formalParameterTypes(m1.method, k, variableArity).get();
+            List<ResolvedType> Ts =
+                    formalParameterTypes(m2.method, k, variableArity).get();
+            UnaryOperator<ResolvedType> theta = theta(m2, Optional.empty(), alphasOf(m2, Optional.empty()));
             for (int i = 0; i < k; i++) {
                 ResolvedType S =
-                        receiverOfM1.isPresent() ? TargetType.asMemberOf(Ss.get(i), receiverOfM1.get()) : Ss.get(i);
+                        m1.receiver.isPresent() ? TargetType.asMemberOf(Ss.get(i), m1.receiver.get()) : Ss.get(i);
                 ResolvedType T = theta.apply(Ts.get(i));
                 if (S.isPrimitive() || T.isPrimitive()) {
                     boolean isSubtype = S.isPrimitive() && T.isPrimitive() && T.isAssignableBy(S);
@@ -470,16 +473,14 @@ public class TypeInference {
             if (!constructor.isPresent() || !created.isPresent()) {
                 return Optional.empty();
             }
-            List<ResolvedTypeParameterDeclaration> Ps =
-                    new ArrayList<>(created.get().getTypeParameters());
-            Ps.addAll(constructor.get().getTypeParameters());
-            Site site = new Site(creation, constructor.get(), InferenceVariable.instantiate(Ps));
-            UnaryOperator<ResolvedType> theta = type ->
-                    TypeHelper.replaceVariables(type, variable -> inferenceVariableOf(variable, Ps, site.alphas));
-            declare(Ps, site.alphas, theta, typeParameter -> appearInThrowsClause(typeParameter, constructor.get()));
+            Candidate candidate = new Candidate(
+                    constructor.get(), Optional.empty(), created.get().getTypeParameters());
+            Site site = new Site(creation, constructor.get(), alphasOf(candidate, Optional.empty()));
+            UnaryOperator<ResolvedType> theta = theta(candidate, Optional.empty(), site.alphas);
             site.returnType = theta.apply(ReferenceTypeImpl.undeterminedParameters(created.get()));
-            constrainArguments(
-                    site, creation.getArguments(), theta, isVariableArity(constructor.get(), creation.getArguments()));
+            boolean variableArity =
+                    creation.findData(MethodChoice.BY_VARIABLE_ARITY).orElse(false);
+            constrainArguments(site, creation.getArguments(), theta, variableArity);
             return Optional.of(site);
         }
 
@@ -753,22 +754,6 @@ public class TypeInference {
             return bounds.incorporate(
                     ConstraintFormulaSet.empty().withConstraint(formula).reduce(typeSolver), typeSolver);
         }
-
-        /** Whether the arguments are passed by variable arity invocation (§15.12.2.4). */
-        private boolean isVariableArity(ResolvedMethodLikeDeclaration method, List<Expression> arguments) {
-            if (!method.hasVariadicParameter()) {
-                return false;
-            }
-            if (arguments.size() != method.getNumberOfParams()) {
-                return true;
-            }
-            Expression last = withoutParentheses(arguments.get(arguments.size() - 1));
-            if (last instanceof LambdaExpr || last instanceof MethodReferenceExpr) {
-                return true;
-            }
-            ResolvedType typeOfLast = facade.getType(last, false);
-            return !typeOfLast.isArray() && !typeOfLast.isNull();
-        }
     }
 
     /** A constructor reference says what it gives without the types of its parameters. */
@@ -877,9 +862,9 @@ public class TypeInference {
 
     /** The type with the type parameters of the method replaced by the type arguments that the call provides. */
     private ResolvedType withExplicitTypeArguments(
-            ResolvedType type, ResolvedMethodDeclaration method, MethodCallExpr call) {
+            ResolvedType type, ResolvedMethodLikeDeclaration method, NodeList<Type> explicitTypeArguments) {
         List<ResolvedTypeParameterDeclaration> Ps = method.getTypeParameters();
-        List<ResolvedType> typeArguments = call.getTypeArguments().get().stream()
+        List<ResolvedType> typeArguments = explicitTypeArguments.stream()
                 .map(typeArgument -> JavaParserFacade.get(typeSolver).convertToUsage(typeArgument))
                 .collect(Collectors.toList());
         if (typeArguments.size() != Ps.size()) {
