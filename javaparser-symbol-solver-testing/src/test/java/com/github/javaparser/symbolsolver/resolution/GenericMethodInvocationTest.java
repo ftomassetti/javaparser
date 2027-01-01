@@ -22,6 +22,7 @@
 package com.github.javaparser.symbolsolver.resolution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
@@ -71,9 +72,9 @@ class GenericMethodInvocationTest extends AbstractResolutionTest {
 
     @Test
     void aTypeArgumentInferredFromSeveralArgumentsIsTheirLeastUpperBound() {
-        assertEquals(
-                "java.util.List<java.lang.AbstractStringBuilder>",
-                typeOfCallIn("Arrays.asList(builder, buffer).size();"));
+        // with Comparable<...> too since Java 11
+        String type = typeOfCallIn("Arrays.asList(builder, buffer).size();");
+        assertTrue(type.startsWith("java.util.List<java.lang.AbstractStringBuilder & java.io.Serializable"), type);
     }
 
     @Test
