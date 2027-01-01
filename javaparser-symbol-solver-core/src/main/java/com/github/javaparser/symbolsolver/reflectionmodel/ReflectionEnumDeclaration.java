@@ -219,7 +219,7 @@ public class ReflectionEnumDeclaration extends AbstractTypeDeclaration
     @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> parameterTypes, boolean staticOnly) {
-        return ReflectionMethodResolutionLogic.solveMethod(name, parameterTypes, staticOnly, typeSolver, this, clazz);
+        return MemberResolutionLogic.solveMethodInMembers(this, name, parameterTypes, staticOnly, typeSolver);
     }
 
     /**

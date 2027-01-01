@@ -27,7 +27,6 @@ import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
@@ -37,12 +36,8 @@ import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionC
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.logic.AbstractClassDeclaration;
 import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
-import com.github.javaparser.symbolsolver.reflectionmodel.comparators.MethodComparator;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.*;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /**
@@ -144,58 +139,7 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
     @Deprecated
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
-        Predicate<Method> staticFilter = m -> !staticOnly || (staticOnly && Modifier.isStatic(m.getModifiers()));
-
-        List<ResolvedMethodDeclaration> candidateSolvedMethods = new ArrayList<>();
-
-        // First consider the directly-declared methods.
-        List<Method> methods = Arrays.stream(clazz.getDeclaredMethods())
-                .filter(m -> m.getName().equals(name))
-                .filter(staticFilter)
-                .filter(method -> !method.isBridge())
-                .filter(method -> !method.isSynthetic())
-                .sorted(new MethodComparator())
-                .collect(Collectors.toList());
-
-        // Transform into resolved method declarations
-        for (Method method : methods) {
-            ResolvedMethodDeclaration methodDeclaration = new ReflectionMethodDeclaration(method, typeSolver);
-            candidateSolvedMethods.add(methodDeclaration);
-
-            // no need to search for overloaded/inherited candidateSolvedMethods if the method has no parameters
-            if (argumentsTypes.isEmpty() && methodDeclaration.getNumberOfParams() == 0) {
-                return SymbolReference.solved(methodDeclaration);
-            }
-        }
-
-        // Next consider methods declared within extended superclasses.
-        getSuperClass().flatMap(ResolvedReferenceType::getTypeDeclaration).ifPresent(superClassTypeDeclaration -> {
-            SymbolReference<ResolvedMethodDeclaration> ref = MethodResolutionLogic.solveMethodInType(
-                    superClassTypeDeclaration, name, argumentsTypes, staticOnly);
-            if (ref.isSolved()) {
-                candidateSolvedMethods.add(ref.getCorrespondingDeclaration());
-            }
-        });
-
-        // Next consider methods declared within implemented interfaces.
-        for (ResolvedReferenceType interfaceDeclaration : getInterfaces()) {
-            interfaceDeclaration.getTypeDeclaration().ifPresent(interfaceTypeDeclaration -> {
-                SymbolReference<ResolvedMethodDeclaration> ref = MethodResolutionLogic.solveMethodInType(
-                        interfaceTypeDeclaration, name, argumentsTypes, staticOnly);
-                if (ref.isSolved()) {
-                    candidateSolvedMethods.add(ref.getCorrespondingDeclaration());
-                }
-            });
-        }
-
-        // When empty there is no sense in trying to find the most applicable.
-        // This is useful for debugging. Performance is not affected as
-        // MethodResolutionLogic.findMostApplicable method returns very early
-        // when candidateSolvedMethods is empty.
-        if (candidateSolvedMethods.isEmpty()) {
-            return SymbolReference.unsolved();
-        }
-        return MethodResolutionLogic.findMostApplicable(candidateSolvedMethods, name, argumentsTypes, typeSolver);
+        return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
     }
 
     @Override
@@ -226,6 +170,7 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public boolean canBeAssignedTo(ResolvedReferenceTypeDeclaration other) {
+        // only for the deprecated LambdaArgumentTypePlaceholder: to be removed with it in 4.0
         if (other instanceof LambdaArgumentTypePlaceholder) {
             return isFunctionalInterface();
         }

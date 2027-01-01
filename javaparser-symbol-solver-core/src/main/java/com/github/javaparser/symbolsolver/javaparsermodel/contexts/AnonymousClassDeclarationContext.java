@@ -31,7 +31,6 @@ import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -39,11 +38,10 @@ import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypeParameter;
-import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionClassDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.google.common.base.Preconditions;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 /**
  * A symbol resolution context for an object creation node.
@@ -61,48 +59,26 @@ public class AnonymousClassDeclarationContext extends AbstractJavaParserContext<
     @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
-        List<ResolvedMethodDeclaration> candidateMethods = myDeclaration.getDeclaredMethods().stream()
-                .filter(m -> m.getName().equals(name) && (!staticOnly || m.isStatic()))
-                .collect(Collectors.toList());
-
-        if (!myDeclaration.isJavaLangObject()) {
-            for (ResolvedReferenceType ancestor : myDeclaration.getAncestors()) {
-                ancestor.getTypeDeclaration().ifPresent(ancestorTypeDeclaration -> {
-                    SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
-                            ancestorTypeDeclaration, name, argumentsTypes, staticOnly);
-
-                    // consider methods from superclasses and only default methods from interfaces :
-                    // not true, we should keep abstract as a valid candidate
-                    // abstract are removed in MethodResolutionLogic.isApplicable is necessary
-                    if (res.isSolved()) {
-                        candidateMethods.add(res.getCorrespondingDeclaration());
-                    }
-                });
-            }
+        boolean hasMember = !MemberResolutionLogic.collectCandidateMembers(myDeclaration, name, staticOnly)
+                .isEmpty();
+        if (hasMember) {
+            return MemberResolutionLogic.solveMethodInMembers(
+                    myDeclaration, name, argumentsTypes, staticOnly, typeSolver);
         }
 
         // We want to avoid infinite recursion when a class is using its own method
         // see issue #75
-        if (candidateMethods.isEmpty()) {
-            SymbolReference<ResolvedMethodDeclaration> parentSolution = getParent()
-                    .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                    .solveMethod(name, argumentsTypes, staticOnly);
-            if (parentSolution.isSolved()) {
-                candidateMethods.add(parentSolution.getCorrespondingDeclaration());
-            }
+        SymbolReference<ResolvedMethodDeclaration> parentSolution = getParent()
+                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
+                .solveMethod(name, argumentsTypes, staticOnly);
+        if (parentSolution.isSolved()
+                || !myDeclaration.getSuperTypeDeclaration().isInterface()) {
+            return parentSolution;
         }
 
-        // if is interface and candidate method list is empty, we should check the Object Methods
-        if (candidateMethods.isEmpty()
-                && myDeclaration.getSuperTypeDeclaration().isInterface()) {
-            SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
-                    new ReflectionClassDeclaration(Object.class, typeSolver), name, argumentsTypes, false);
-            if (res.isSolved()) {
-                candidateMethods.add(res.getCorrespondingDeclaration());
-            }
-        }
-
-        return MethodResolutionLogic.findMostApplicable(candidateMethods, name, argumentsTypes, typeSolver);
+        // The anonymous class of an interface has the methods of Object
+        return MemberResolutionLogic.solveMethodInMembers(
+                typeSolver.getSolvedJavaLangObject(), name, argumentsTypes, false, typeSolver);
     }
 
     @Override

@@ -45,7 +45,6 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
-import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.model.typesystem.LazyType;
@@ -296,12 +295,6 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         } finally {
             polyExpression.removeData(TARGET_TYPE_BEING_COMPUTED);
         }
-    }
-
-    private boolean isCompatible(ResolvedType resolvedType, ResolvedPrimitiveType primitiveType) {
-        return (resolvedType.isPrimitive() && resolvedType.asPrimitive().equals(primitiveType))
-                || (resolvedType.isReferenceType()
-                        && resolvedType.asReferenceType().isUnboxableTo(primitiveType));
     }
 
     @Override
@@ -951,8 +944,9 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     /** The type of the parameter that receives an argument: for a variable arity parameter, its component type. */
     private static ResolvedType typeOfParameterReceiving(ResolvedMethodLikeDeclaration method, int position) {
-        ResolvedType type = MethodResolutionLogic.getMethodsExplicitAndVariadicParameterType(method, position);
-        return type.isArray() && method.hasVariadicParameter() && position >= method.getNumberOfParams() - 1
+        int last = method.getNumberOfParams() - 1;
+        ResolvedType type = method.getParam(Math.min(position, last)).getType();
+        return type.isArray() && method.hasVariadicParameter() && position >= last
                 ? type.asArrayType().getComponentType()
                 : type;
     }
