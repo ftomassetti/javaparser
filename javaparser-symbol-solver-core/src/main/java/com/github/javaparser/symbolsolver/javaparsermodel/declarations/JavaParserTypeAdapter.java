@@ -209,12 +209,9 @@ public class JavaParserTypeAdapter<
      * @throws UnsolvedSymbolException if the type cannot be resolved
      */
     ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
-        String typeName = classOrInterfaceType.getName().getId();
-        if (classOrInterfaceType.getScope().isPresent()) {
-            // The name of the scope, without the comments of the source, which are not part of the name (JLS 3.2,
-            // issue #5268)
-            typeName = classOrInterfaceType.getScope().get().asString() + "." + typeName;
-        }
+        // The qualified name, without the comments of the source, which are not part of the name (JLS 3.2, issue
+        // #5268), and without the type arguments of the scope, as in Outer<E>.Inner
+        String typeName = classOrInterfaceType.getNameWithScope();
 
         // The supertypes are not in the scope of the member types of the declaration (JLS 6.3): resolve them from
         // the context containing the declaration (issue #5254). A qualified name is resolved there too, not by the

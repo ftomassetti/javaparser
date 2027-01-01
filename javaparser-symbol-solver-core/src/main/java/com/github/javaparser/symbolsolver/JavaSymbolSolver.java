@@ -580,7 +580,11 @@ public class JavaSymbolSolver implements SymbolResolver {
             return new JavaParserAnnotationDeclaration((AnnotationDeclaration) node, typeSolver);
         }
         if (node instanceof EnumConstantDeclaration) {
-            return new JavaParserEnumDeclaration((EnumDeclaration) demandParentNode(node), typeSolver);
+            EnumConstantDeclaration constant = (EnumConstantDeclaration) node;
+            // a constant with a class body declares an anonymous class, which its members belong to
+            return constant.getClassBody().isEmpty()
+                    ? new JavaParserEnumDeclaration((EnumDeclaration) demandParentNode(node), typeSolver)
+                    : new JavaParserAnonymousClassDeclaration(constant, typeSolver);
         }
         if (node instanceof RecordDeclaration) {
             return new JavaParserRecordDeclaration((RecordDeclaration) node, typeSolver);

@@ -40,8 +40,7 @@ commons-lang	TYPE	ThisExpr	ok	942
 commons-lang	TYPE	TypeExpr	ok	90
 commons-lang	TYPE	UnaryExpr	ok	1019
 guava	CALL	ExplicitConstructorInvocationStmt	ok	389
-guava	CALL	MethodCallExpr	ok	25312
-guava	CALL	MethodCallExpr	unsolved	14
+guava	CALL	MethodCallExpr	ok	25326
 guava	CALL	MethodReferenceExpr	ok	167
 guava	CALL	ObjectCreationExpr	n/a	355
 guava	CALL	ObjectCreationExpr	ok	2855
@@ -71,8 +70,7 @@ guava	TYPE	InstanceOfExpr	ok	629
 guava	TYPE	IntegerLiteralExpr	ok	6769
 guava	TYPE	LambdaExpr	ok	202
 guava	TYPE	LongLiteralExpr	ok	271
-guava	TYPE	MethodCallExpr	ok	25308
-guava	TYPE	MethodCallExpr	unsolved	14
+guava	TYPE	MethodCallExpr	ok	25322
 guava	TYPE	MethodCallExpr	wrong	4
 guava	TYPE	MethodReferenceExpr	ok	167
 guava	TYPE	NameExpr	n/a	22
