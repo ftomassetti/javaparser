@@ -22,6 +22,7 @@
 package com.github.javaparser.symbolsolver.resolution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
@@ -37,6 +38,7 @@ import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.Navigator;
 import com.github.javaparser.resolution.Solver;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -496,9 +498,8 @@ class GenericsResolutionTest extends AbstractResolutionTest {
         TypeSolver typeSolver = new ReflectionTypeSolver();
         JavaParserFacade javaParserFacade = JavaParserFacade.get(typeSolver);
 
-        MethodUsage methodUsage = javaParserFacade.solveMethodAsUsage(methodCall);
-
-        assertEquals("foo", methodUsage.getName());
+        // <T> foo(List<T>, List<T>) is not applicable to a List<Node> and a List<Comment>: T cannot be both
+        assertThrows(UnsolvedSymbolException.class, () -> javaParserFacade.solveMethodAsUsage(methodCall));
     }
 
     @Test

@@ -167,6 +167,7 @@ public class TypeInference {
         final Expression call;
         final ResolvedMethodLikeDeclaration method;
         final List<InferenceVariable> alphas;
+        final List<ResolvedType> parameterTypes = new ArrayList<>();
         final List<ResolvedType> formalParameterTypes = new ArrayList<>();
         ResolvedType returnType;
         /** Whether an argument is of a raw type where a parameterized type is expected (§5.1.9). */
@@ -255,9 +256,8 @@ public class TypeInference {
                             site.call,
                             new InvocationType(
                                     site.method,
-                                    site.formalParameterTypes.stream()
-                                            .map(type -> instantiated(type, resolved))
-                                            .collect(Collectors.toList()),
+                                    instantiated(site.parameterTypes, resolved),
+                                    instantiated(site.formalParameterTypes, resolved),
                                     instantiated(
                                             TypeHelper.replaceVariables(site.returnType, undetermined), resolved)));
                 }
@@ -521,6 +521,9 @@ public class TypeInference {
         private void constrainArguments(
                 Site site, List<Expression> arguments, UnaryOperator<ResolvedType> theta, boolean variableArity) {
             sites.add(site);
+            for (int i = 0; i < site.method.getNumberOfParams(); i++) {
+                site.parameterTypes.add(theta.apply(site.method.getParam(i).getType()));
+            }
             List<ResolvedType> Fs = formalParameterTypes(site.method, arguments.size(), variableArity)
                     .orElseThrow(() -> new UnsolvedSymbolException(site.method.getName()));
             for (int i = 0; i < arguments.size(); i++) {
@@ -815,6 +818,10 @@ public class TypeInference {
                             .allMatch(typeArgument ->
                                     !typeArgument.isWildcard() || TypeHelper.isProperType(typeArgument));
             return hasOnlyProperWildcards ? type.capture() : type;
+        }
+
+        private List<ResolvedType> instantiated(List<ResolvedType> types, BoundSet resolved) {
+            return types.stream().map(type -> instantiated(type, resolved)).collect(Collectors.toList());
         }
 
         private ResolvedType instantiated(ResolvedType type, BoundSet resolved) {
