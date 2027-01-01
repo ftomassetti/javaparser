@@ -35,8 +35,8 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
-import com.github.javaparser.symbolsolver.javaparsermodel.contexts.ContextHelper;
 import com.github.javaparser.symbolsolver.logic.AbstractClassDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.reflectionmodel.comparators.MethodComparator;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -208,58 +208,20 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
         return new ReferenceTypeImpl(this);
     }
 
+    /**
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
+    @Deprecated
     @Override
     public Optional<MethodUsage> solveMethodAsUsage(
             String name,
             List<ResolvedType> argumentsTypes,
             Context invokationContext,
             List<ResolvedType> typeParameterValues) {
-        List<MethodUsage> methodUsages = new ArrayList<>();
-
-        List<Method> allMethods = Arrays.stream(clazz.getDeclaredMethods())
-                .filter((m) -> m.getName().equals(name))
-                .sorted(new MethodComparator())
-                .collect(Collectors.toList());
-
-        for (Method method : allMethods) {
-            if (method.isBridge() || method.isSynthetic()) {
-                continue;
-            }
-            ResolvedMethodDeclaration methodDeclaration = new ReflectionMethodDeclaration(method, typeSolver);
-            MethodUsage methodUsage = new MethodUsage(methodDeclaration);
-            for (int i = 0; i < getTypeParameters().size() && i < typeParameterValues.size(); i++) {
-                ResolvedTypeParameterDeclaration tpToReplace =
-                        getTypeParameters().get(i);
-                ResolvedType newValue = typeParameterValues.get(i);
-                methodUsage = methodUsage.replaceTypeParameter(tpToReplace, newValue);
-            }
-            methodUsages.add(methodUsage);
-
-            // no need to search for overloaded/inherited methodUsages if the method has no parameters
-            if (argumentsTypes.isEmpty() && methodUsage.getNoParams() == 0) {
-                return Optional.of(methodUsage);
-            }
-        }
-
-        getSuperClass().ifPresent(superClass -> {
-            superClass.getTypeDeclaration().ifPresent(superClassTypeDeclaration -> {
-                ContextHelper.solveMethodAsUsage(
-                                superClassTypeDeclaration, name, argumentsTypes, invokationContext, typeParameterValues)
-                        .ifPresent(methodUsages::add);
-            });
-        });
-
-        for (ResolvedReferenceType interfaceDeclaration : getInterfaces()) {
-            interfaceDeclaration
-                    .getTypeDeclaration()
-                    .flatMap(superClassTypeDeclaration -> interfaceDeclaration.getTypeDeclaration())
-                    .flatMap(interfaceTypeDeclaration -> ContextHelper.solveMethodAsUsage(
-                            interfaceTypeDeclaration, name, argumentsTypes, invokationContext, typeParameterValues))
-                    .ifPresent(methodUsages::add);
-        }
-        Optional<MethodUsage> ref =
-                MethodResolutionLogic.findMostApplicableUsage(methodUsages, name, argumentsTypes, typeSolver);
-        return ref;
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, argumentsTypes, invokationContext, typeParameterValues, typeSolver);
     }
 
     @Override

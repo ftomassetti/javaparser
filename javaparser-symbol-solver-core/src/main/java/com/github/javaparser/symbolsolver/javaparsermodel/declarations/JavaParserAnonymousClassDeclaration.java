@@ -113,6 +113,12 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
         return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
     }
 
+    /**
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
+    @Deprecated
     @Override
     public Optional<MethodUsage> solveMethodAsUsage(
             String name,

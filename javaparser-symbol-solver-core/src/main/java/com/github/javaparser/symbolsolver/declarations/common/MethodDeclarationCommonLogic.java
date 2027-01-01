@@ -36,7 +36,13 @@ import java.util.Optional;
 
 /**
  * @author Federico Tomassetti
+ *
+ * @deprecated the inference of the type arguments of a call is the one of JLS 18, in
+ *     {@code com.github.javaparser.symbolsolver.resolution.typeinference}: it gives the answers of
+ *     {@code MethodCallExpr.resolve()} and of {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)}. This class
+ *     is no longer used and will be removed in 4.0.
  */
+@Deprecated
 public class MethodDeclarationCommonLogic {
 
     private ResolvedMethodDeclaration methodDeclaration;

@@ -44,6 +44,7 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
 import com.github.javaparser.resolution.types.ResolvedWildcard;
+import com.github.javaparser.resolution.types.parametrization.ResolvedTypeParametersMap;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.MethodCallExprContext;
@@ -796,6 +797,42 @@ public class JavaParserFacade {
     }
 
     /**
+     * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
+     * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
+     *
+     * @deprecated use {@link #findContainingTypeDecl(Node, String)}: an anonymous class has no name, so a qualified
+     *     {@code this} never denotes it (JLS 15.8.4). This method is no longer used and will be removed in 4.0.
+     */
+    @Deprecated
+    protected Node findContainingTypeDeclOrObjectCreationExpr(Node node, String className) {
+        Node parent = node;
+        boolean detachFlag = false;
+        while (true) {
+            parent = demandParentNode(parent);
+            if (parent instanceof BodyDeclaration) {
+                if (parent instanceof TypeDeclaration
+                        && ((TypeDeclaration<?>) parent)
+                                .getFullyQualifiedName()
+                                .orElse("")
+                                .endsWith(className)) {
+                    return parent;
+                }
+                detachFlag = true;
+            }
+            if (parent instanceof ObjectCreationExpr
+                    && ((ObjectCreationExpr) parent)
+                            .getType()
+                            .getName()
+                            .asString()
+                            .equals(className)) {
+                if (detachFlag) {
+                    return parent;
+                }
+            }
+        }
+    }
+
+    /**
      * The declaration of the class or interface with the given name, simple or qualified, that encloses the node, as
      * in {@code MyClass.this} (JLS §15.8.4). An anonymous class has no name, so it is never the one denoted.
      */
@@ -892,10 +929,18 @@ public class JavaParserFacade {
                         + "' cannot be resolved in context " + call + " (line: "
                         + call.getRange().map(range -> "" + range.begin.line).orElse("??") + ")"));
         ResolvedMethodDeclaration method = (ResolvedMethodDeclaration) invocation.getMethod();
+        ResolvedTypeParametersMap.Builder typeArguments = new ResolvedTypeParametersMap.Builder();
+        List<ResolvedTypeParameterDeclaration> typeParameters = method.getTypeParameters();
+        for (int i = 0; i < typeParameters.size(); i++) {
+            typeArguments.setValue(
+                    typeParameters.get(i), invocation.getTypeArguments().get(i));
+        }
         return new MethodUsage(
                 method,
                 invocation.getParameterTypes(),
-                returnTypeGivenByTheCall(call, method).orElse(invocation.getReturnType()));
+                returnTypeGivenByTheCall(call, method).orElse(invocation.getReturnType()),
+                method.getSpecifiedExceptions(),
+                typeArguments.build());
     }
 
     /**

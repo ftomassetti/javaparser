@@ -34,6 +34,7 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import java.util.Arrays;
 import java.util.List;
@@ -183,14 +184,20 @@ public class JavassistEnumDeclaration extends AbstractTypeDeclaration
         return JavassistUtils.solveMethod(name, argumentsTypes, staticOnly, typeSolver, this, ctClass);
     }
 
+    /**
+     * @deprecated use {@code JavaParserFacade.solveMethodAsUsage(MethodCallExpr)} or {@code MethodCallExpr.resolve()}:
+     *     the types of the arguments are not enough to infer the type arguments of a call (JLS 18.5). It will be
+     *     removed in 4.0.
+     */
+    @Deprecated
     @Override
     public Optional<MethodUsage> solveMethodAsUsage(
             String name,
             List<ResolvedType> argumentsTypes,
             Context invokationContext,
             List<ResolvedType> typeParameterValues) {
-        return JavassistUtils.solveMethodAsUsage(
-                name, argumentsTypes, typeSolver, invokationContext, typeParameterValues, this, ctClass);
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, argumentsTypes, invokationContext, typeParameterValues, typeSolver);
     }
 
     @Override
