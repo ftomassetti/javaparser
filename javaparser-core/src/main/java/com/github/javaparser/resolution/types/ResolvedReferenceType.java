@@ -332,15 +332,17 @@ public abstract class ResolvedReferenceType
 
     /**
      * The type of the field could be different from the one in the corresponding FieldDeclaration because
-     * type variables would be solved.
+     * type variables would be solved. On a raw type, a field that is not static has the erasure of its type (JLS §4.8).
      */
     public Optional<ResolvedType> getFieldType(String name) {
         if (!typeDeclaration.hasField(name)) {
             return Optional.empty();
         }
-        ResolvedType type = typeDeclaration.getField(name).getType();
-        type = useThisTypeParametersOnTheGivenType(type);
-        return Optional.of(type);
+        ResolvedFieldDeclaration field = typeDeclaration.getField(name);
+        return Optional.of(
+                isRawType() && !field.isStatic()
+                        ? field.getType().erasure()
+                        : useThisTypeParametersOnTheGivenType(field.getType()));
     }
 
     /**
@@ -544,8 +546,8 @@ public abstract class ResolvedReferenceType
                 throw new IllegalStateException();
             }
             for (int i = 0; i < typeParametersValues.size(); i++) {
-                ResolvedType thisParam = typeParametersValues.get(i);
-                ResolvedType otherParam = other.typeParametersValues().get(i);
+                ResolvedType thisParam = concrete(typeParametersValues.get(i));
+                ResolvedType otherParam = concrete(other.typeParametersValues().get(i));
                 if (!thisParam.equals(otherParam)) {
                     if (thisParam instanceof ResolvedWildcard) {
                         ResolvedWildcard thisParamAsWildcard = (ResolvedWildcard) thisParam;
@@ -600,6 +602,10 @@ public abstract class ResolvedReferenceType
     //
     // Private methods
     //
+    private static ResolvedType concrete(ResolvedType type) {
+        return type instanceof LazyType ? ((LazyType) type).getType() : type;
+    }
+
     private boolean compareConsideringVariableTypeParameters(
             ResolvedType referenceType, ResolvedTypeVariable typeVariable) {
         // verify if the ResolvedTypeVariable has only one type variable and the bound is

@@ -56,7 +56,6 @@ import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
-import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ReferenceConditionalExprHandler;
@@ -235,9 +234,14 @@ public class TypeExtractor extends DefaultVisitorAdapter {
 
     @Override
     public ResolvedType visit(ClassExpr node, Boolean solveLambdas) {
-        // This implementation does not regard the actual type argument of the ClassExpr.
-        ResolvedType jssType = facade.convertToUsage(node.getType());
-        return new ReferenceTypeImpl(typeSolver.solveType(Class.class.getCanonicalName()), ImmutableList.of(jssType));
+        // JLS 15.8.2: the type argument is the type itself, boxed if it is primitive, and Void for void.class
+        ResolvedType type = facade.convertToUsage(node.getType());
+        if (type.isPrimitive()) {
+            type = TypeHelper.toBoxedType(type.asPrimitive(), typeSolver);
+        } else if (type.isVoid()) {
+            type = new ReferenceTypeImpl(typeSolver.solveType(Void.class.getCanonicalName()));
+        }
+        return new ReferenceTypeImpl(typeSolver.solveType(Class.class.getCanonicalName()), ImmutableList.of(type));
     }
 
     /*
@@ -432,7 +436,11 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         // the type of the invocation is its return type after capture conversion (JLS §15.12.3)
         Optional<InvocationType> invocationType = invocationType(node, solveLambdas);
         if (invocationType.isPresent()) {
-            return invocationType.get().getReturnType().capture();
+            ResolvedMethodDeclaration method =
+                    (ResolvedMethodDeclaration) invocationType.get().getMethod();
+            return facade.returnTypeGivenByTheCall(node, method)
+                    .orElse(invocationType.get().getReturnType())
+                    .capture();
         }
         return facade.solveMethodAsUsage(node).returnType().capture();
     }
@@ -515,17 +523,10 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             String nameWithScope = classOrInterfaceType.getNameWithScope();
 
             // JLS 15.13 - ReferenceType :: [TypeArguments] Identifier
-            SymbolReference<ResolvedTypeDeclaration> typeDeclarationSymbolReference = JavaParserFactory.getContext(
-                            classOrInterfaceType, typeSolver)
-                    .solveType(nameWithScope);
-            if (typeDeclarationSymbolReference.isSolved()) {
-                ResolvedTypeDeclaration solvedDeclaration =
-                        typeDeclarationSymbolReference.getCorrespondingDeclaration();
-                if (solvedDeclaration.isTypeParameter()) {
-                    // JLS 15.13 - ReferenceType may be a TypeVariable, e.g. T::compareTo
-                    return new ResolvedTypeVariable(solvedDeclaration.asTypeParameter());
-                }
-                return new ReferenceTypeImpl(solvedDeclaration.asReferenceType());
+            // The type can be a type variable, as in T::compareTo, and without type arguments it is a raw type
+            Context context = JavaParserFactory.getContext(classOrInterfaceType, typeSolver);
+            if (context.solveType(nameWithScope).isSolved()) {
+                return facade.convertToUsage(classOrInterfaceType, context);
             }
 
             // JLS 15.13 - ExpressionName :: [TypeArguments] Identifier
@@ -708,8 +709,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             // Attempt to resolve locally in Compilation unit
             // first try a buttom/up approach
             try {
-                return new ReferenceTypeImpl(
-                        facade.getTypeDeclaration(facade.findContainingTypeDeclOrObjectCreationExpr(node, className)));
+                return new ReferenceTypeImpl(facade.getTypeDeclaration(facade.findContainingTypeDecl(node, className)));
             } catch (IllegalStateException e) {
                 // trying another approach from type solver
                 Optional<CompilationUnit> cu = node.findAncestor(CompilationUnit.class);

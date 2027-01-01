@@ -33,6 +33,7 @@ import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
+import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
@@ -43,8 +44,11 @@ import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.resolution.types.ResolvedVoidType;
+import com.github.javaparser.resolution.types.ResolvedWildcard;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.LambdaExprContext;
@@ -73,6 +77,11 @@ public class JavaParserFacade {
     private static final Map<TypeSolver, JavaParserFacade> instances = new WeakHashMap<>();
 
     private static final String JAVA_LANG_STRING = String.class.getCanonicalName();
+    private static final String GET_CLASS = "getClass";
+    private static final String METHOD_HANDLE = "java.lang.invoke.MethodHandle";
+    private static final String VAR_HANDLE = "java.lang.invoke.VarHandle";
+    private static final List<String> SIGNATURE_POLYMORPHIC_METHODS_OF_METHOD_HANDLE =
+            Arrays.asList("invoke", "invokeExact");
 
     /**
      * Note that the addition of the modifier {@code synchronized} is specific and directly in response to issue #2668.
@@ -650,12 +659,29 @@ public class JavaParserFacade {
                 .orElse(false);
     }
 
+    /**
+     * The type to search for the method or constructor that a method reference denotes. The type arguments of a raw
+     * type, as in {@code ArrayList::new}, are inferred (JLS §15.13.1): until then its type parameters stand for them.
+     */
+    public ResolvedType getTypeToSearch(MethodReferenceExpr methodReference) {
+        ResolvedType type = getType(methodReference.getScope());
+        if (methodReference.getScope().isTypeExpr()
+                && type.isReferenceType()
+                && type.asReferenceType().isRawType()) {
+            return type.asReferenceType()
+                    .getTypeDeclaration()
+                    .<ResolvedType>map(ReferenceTypeImpl::new)
+                    .orElse(type);
+        }
+        return type;
+    }
+
     public MethodUsage toMethodUsage(MethodReferenceExpr methodReferenceExpr, List<ResolvedType> paramTypes) {
         // JLS §15.13.1: "A method reference expression consists of a ReferenceType or Primary,
         // followed by :: and a method name."
         // We need to evaluate the scope to determine what we're referencing.
         Expression scope = methodReferenceExpr.getScope();
-        ResolvedType typeOfScope = getType(scope);
+        ResolvedType typeOfScope = getTypeToSearch(methodReferenceExpr);
 
         // MethodReference:
         //   ExpressionName :: [TypeArguments] Identifier
@@ -856,18 +882,32 @@ public class JavaParserFacade {
         // * Otherwise, if either operand is of type long, the other is converted to long.
         // * Otherwise, both operands are converted to type int.
 
-        boolean isLeftNumeric = leftType.isPrimitive() && leftType.asPrimitive().isNumeric();
+        // Both promotions, and the logical operators on booleans (JLS 15.22.2), unbox their operands first (JLS 5.1.8).
+        ResolvedType leftOperand = unboxed(leftType);
+        ResolvedType rightOperand = unboxed(rightType);
+
+        boolean isLeftNumeric =
+                leftOperand.isPrimitive() && leftOperand.asPrimitive().isNumeric();
         boolean isRightNumeric =
-                rightType.isPrimitive() && rightType.asPrimitive().isNumeric();
+                rightOperand.isPrimitive() && rightOperand.asPrimitive().isNumeric();
 
         if (isLeftNumeric && isRightNumeric) {
-            return leftType.asPrimitive().bnp(rightType.asPrimitive());
+            return leftOperand.asPrimitive().bnp(rightOperand.asPrimitive());
+        }
+        if (leftOperand.equals(ResolvedPrimitiveType.BOOLEAN) && rightOperand.equals(ResolvedPrimitiveType.BOOLEAN)) {
+            return ResolvedPrimitiveType.BOOLEAN;
         }
 
         if (rightType.isAssignableBy(leftType)) {
             return rightType;
         }
         return leftType;
+    }
+
+    private static ResolvedType unboxed(ResolvedType type) {
+        return type.isReferenceType() && type.asReferenceType().isUnboxable()
+                ? type.asReferenceType().toUnboxedType().get()
+                : type;
     }
 
     /**
@@ -948,35 +988,23 @@ public class JavaParserFacade {
     }
 
     /**
-     * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
-     * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
+     * The declaration of the class or interface with the given name, simple or qualified, that encloses the node, as
+     * in {@code MyClass.this} (JLS §15.8.4). An anonymous class has no name, so it is never the one denoted.
      */
-    protected Node findContainingTypeDeclOrObjectCreationExpr(Node node, String className) {
-        Node parent = node;
-        boolean detachFlag = false;
-        while (true) {
-            parent = demandParentNode(parent);
-            if (parent instanceof BodyDeclaration) {
-                if (parent instanceof TypeDeclaration
-                        && ((TypeDeclaration<?>) parent)
-                                .getFullyQualifiedName()
-                                .orElse("")
-                                .endsWith(className)) {
-                    return parent;
-                }
-                detachFlag = true;
-            }
-            if (parent instanceof ObjectCreationExpr
-                    && ((ObjectCreationExpr) parent)
-                            .getType()
-                            .getName()
-                            .asString()
-                            .equals(className)) {
-                if (detachFlag) {
-                    return parent;
-                }
-            }
+    protected TypeDeclaration<?> findContainingTypeDecl(Node node, String className) {
+        TypeDeclaration<?> parent = findContainingTypeDecl(node);
+        while (!isNamed(parent, className)) {
+            parent = findContainingTypeDecl(parent);
         }
+        return parent;
+    }
+
+    private static boolean isNamed(TypeDeclaration<?> type, String name) {
+        // a local class has a simple name only
+        return type.getNameAsString().equals(name)
+                || type.getFullyQualifiedName()
+                        .filter(qualifiedName -> qualifiedName.equals(name) || qualifiedName.endsWith("." + name))
+                        .isPresent();
     }
 
     /**
@@ -1062,7 +1090,80 @@ public class JavaParserFacade {
                     + " (line: " + call.getRange().map(r -> "" + r.begin.line).orElse("??") + ") " + context
                     + ". Parameter types: " + params);
         }
-        return methodUsage.get();
+        return returnTypeGivenByTheCall(call, methodUsage.get().getDeclaration())
+                .map(methodUsage.get()::replaceReturnType)
+                .orElse(methodUsage.get());
+    }
+
+    /**
+     * The return type of the two kinds of method whose return type does not come from their declaration, but from
+     * the call: {@code getClass()} (JLS §4.3.2) and the signature polymorphic methods (JLS §15.12.3).
+     *
+     * @return empty for the other methods
+     */
+    public Optional<ResolvedType> returnTypeGivenByTheCall(MethodCallExpr call, ResolvedMethodDeclaration method) {
+        if (isGetClass(method)) {
+            return Optional.of(typeOfGetClass(call));
+        }
+        if (isSignaturePolymorphic(method)) {
+            return Optional.of(typeOfSignaturePolymorphicCall(call, method));
+        }
+        return Optional.empty();
+    }
+
+    private static boolean isGetClass(ResolvedMethodDeclaration method) {
+        return GET_CLASS.equals(method.getName())
+                && method.getNumberOfParams() == 0
+                && method.declaringType().isJavaLangObject();
+    }
+
+    /**
+     * The type of a call to {@code getClass()} is {@code Class<? extends |T|>}, where {@code |T|} is the erasure of
+     * the type of the receiver (JLS §4.3.2).
+     */
+    private ResolvedType typeOfGetClass(MethodCallExpr call) {
+        ResolvedType receiver =
+                call.getScope().isPresent() ? getType(call.getScope().get()) : getTypeOfThisIn(call);
+        ResolvedType erasure = receiver.isArray()
+                ? receiver.erasure()
+                : findReceiverTypes(receiver).iterator().next().erasure();
+        return new ReferenceTypeImpl(
+                typeSolver.solveType(Class.class.getCanonicalName()),
+                Collections.singletonList(ResolvedWildcard.extendsBound(erasure)));
+    }
+
+    /**
+     * The methods of {@code MethodHandle} and {@code VarHandle} that are native and take a single {@code Object...}
+     * parameter (JLS §15.12.3). The declaration does not tell whether a method is native: all the methods of
+     * {@code VarHandle} with that parameter are, and only two of {@code MethodHandle}.
+     */
+    private static boolean isSignaturePolymorphic(ResolvedMethodDeclaration method) {
+        if (method.getNumberOfParams() != 1 || !method.hasVariadicParameter()) {
+            return false;
+        }
+        String declaringType = method.declaringType().getQualifiedName();
+        return VAR_HANDLE.equals(declaringType)
+                || (METHOD_HANDLE.equals(declaringType)
+                        && SIGNATURE_POLYMORPHIC_METHODS_OF_METHOD_HANDLE.contains(method.getName()));
+    }
+
+    /**
+     * The type of a call to a signature polymorphic method that is declared to return {@code Object} depends on
+     * where the call is: void as a statement, the erasure of the type of the cast as the operand of a cast
+     * (JLS §15.12.3).
+     */
+    private ResolvedType typeOfSignaturePolymorphicCall(MethodCallExpr call, ResolvedMethodDeclaration method) {
+        ResolvedType declaredType = method.getReturnType();
+        if (!declaredType.isReferenceType() || !declaredType.asReferenceType().isJavaLangObject()) {
+            return declaredType;
+        }
+        Node parent = demandParentNode(call);
+        if (parent instanceof CastExpr) {
+            return convertToUsage(((CastExpr) parent).getType()).erasure();
+        }
+        // the body of a lambda is represented by a statement too, even when it is an expression
+        boolean isStatement = parent instanceof ExpressionStmt && !(demandParentNode(parent) instanceof LambdaExpr);
+        return isStatement ? ResolvedVoidType.INSTANCE : declaredType;
     }
 
     public ResolvedReferenceTypeDeclaration getTypeDeclaration(Node node) {
