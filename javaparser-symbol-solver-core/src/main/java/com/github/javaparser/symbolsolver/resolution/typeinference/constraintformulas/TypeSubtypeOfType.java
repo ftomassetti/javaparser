@@ -24,12 +24,17 @@ package com.github.javaparser.symbolsolver.resolution.typeinference.constraintfo
 import static com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper.isProperType;
 
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.model.typesystem.NullType;
 import com.github.javaparser.resolution.types.ResolvedIntersectionType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.BoundSet;
 import com.github.javaparser.symbolsolver.resolution.typeinference.ConstraintFormula;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.SubtypeOfBound;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * A reference type S is a subtype of a reference type T
@@ -49,47 +54,36 @@ public class TypeSubtypeOfType extends ConstraintFormula {
 
     @Override
     public ReductionResult reduce(BoundSet currentBoundSet) {
+        // A wildcard stands for the type variable that capture conversion would give (§5.1.10): as a subtype it is
+        // known by its upper bound
+        if (S.isWildcard()) {
+            return ReductionResult.oneConstraint(
+                    new TypeSubtypeOfType(typeSolver, TypeHelper.upperBoundOfWildcard(S.asWildcard(), typeSolver), T));
+        }
+
         // A constraint formula of the form ‹S <: T› is reduced as follows:
         //
         // - If S and T are proper types, the constraint reduces to true if S is a subtype of T (§4.10), and false
         // otherwise.
-
         if (isProperType(S) && isProperType(T)) {
-            if (T.isAssignableBy(S)) {
-                return ReductionResult.trueResult();
-            }
-            return ReductionResult.falseResult();
+            return ReductionResult.of(TypeHelper.isSubtype(S, T));
         }
 
         // - Otherwise, if S is the null type, the constraint reduces to true.
-
-        if (S instanceof NullType) {
+        if (S.isNull()) {
             return ReductionResult.trueResult();
         }
 
         // - Otherwise, if T is the null type, the constraint reduces to false.
-
-        if (T instanceof NullType) {
+        if (T.isNull()) {
             return ReductionResult.falseResult();
         }
 
         // - Otherwise, if S is an inference variable, α, the constraint reduces to the bound α <: T.
-
-        if (S.isInferenceVariable()) {
-            return ReductionResult.oneBound(new SubtypeOfBound(S, T));
-        }
-
         // - Otherwise, if T is an inference variable, α, the constraint reduces to the bound S <: α.
-
-        if (T.isInferenceVariable()) {
+        if (S.isInferenceVariable() || T.isInferenceVariable()) {
             return ReductionResult.oneBound(new SubtypeOfBound(S, T));
         }
-
-        // FEDERICO - Added start
-        // if (T.isTypeVariable()) {
-        //    return ReductionResult.oneBound(new SubtypeOfBound(S, T));
-        // }
-        // FEDERICO - Added end
 
         // - Otherwise, the constraint is reduced according to the form of T:
         //
@@ -101,7 +95,25 @@ public class TypeSubtypeOfType extends ConstraintFormula {
         //
         //   - If T is any other class or interface type, then the constraint reduces to true if T is among the
         // supertypes of S, and false otherwise.
-        //
+        if (T.isReferenceType()) {
+            Optional<ResolvedReferenceType> supertypeOfS =
+                    TypeHelper.findSupertype(S, T.asReferenceType().getQualifiedName());
+            if (!supertypeOfS.isPresent()) {
+                return ReductionResult.falseResult();
+            }
+            if (supertypeOfS.get().isRawType() || T.asReferenceType().isRawType()) {
+                // S is a subtype of T, by an unchecked conversion (§5.1.9) if T is not a raw type
+                return ReductionResult.trueResult();
+            }
+            List<ResolvedType> As = T.asReferenceType().typeParametersValues();
+            List<ResolvedType> Bs = supertypeOfS.get().typeParametersValues();
+            List<ConstraintFormula> constraints = new LinkedList<>();
+            for (int i = 0; i < As.size(); i++) {
+                constraints.add(new TypeContainedByType(typeSolver, Bs.get(i), As.get(i)));
+            }
+            return ReductionResult.withConstraints(constraints);
+        }
+
         //   - If T is an array type, T'[], then among the supertypes of S that are array types, a most specific type is
         // identified, S'[] (this may be S itself). If no such array type exists, the constraint reduces to false.
         // Otherwise:
@@ -110,35 +122,53 @@ public class TypeSubtypeOfType extends ConstraintFormula {
         //
         //     - Otherwise, the constraint reduces to true if S' and T' are the same primitive type, and false
         // otherwise.
-        //
-        //   - If T is a type variable, there are three cases:
-
-        if (T.isTypeVariable()) {
-
-            //     - If S is an intersection type of which T is an element, the constraint reduces to true.
-
-            if (S instanceof ResolvedIntersectionType) {
-                throw new UnsupportedOperationException();
+        if (T.isArray()) {
+            if (!S.isArray()) {
+                return ReductionResult.falseResult();
             }
+            ResolvedType componentOfS = S.asArrayType().getComponentType();
+            ResolvedType componentOfT = T.asArrayType().getComponentType();
+            if (componentOfS.isPrimitive() || componentOfT.isPrimitive()) {
+                return ReductionResult.of(componentOfS.equals(componentOfT));
+            }
+            return ReductionResult.oneConstraint(new TypeSubtypeOfType(typeSolver, componentOfS, componentOfT));
+        }
 
+        //   - If T is a type variable, there are three cases:
+        if (T.isTypeVariable()) {
+            //     - If S is an intersection type of which T is an element, the constraint reduces to true.
+            if (S instanceof ResolvedIntersectionType) {
+                return ReductionResult.of(
+                        ((ResolvedIntersectionType) S).getElements().contains(T));
+            }
             //     - Otherwise, if T has a lower bound, B, the constraint reduces to ‹S <: B›.
-
             if (T.asTypeVariable().asTypeParameter().hasLowerBound()) {
                 return ReductionResult.oneConstraint(new TypeSubtypeOfType(
                         typeSolver, S, T.asTypeVariable().asTypeParameter().getLowerBound()));
             }
-
             //     - Otherwise, the constraint reduces to false.
-
             return ReductionResult.falseResult();
         }
 
-        //
+        // A wildcard stands for the type variable that capture conversion would give: its lower bound is the bound
+        // of a wildcard ? super B
+        if (T.isWildcard()) {
+            return T.asWildcard().isSuper()
+                    ? ReductionResult.oneConstraint(
+                            new TypeSubtypeOfType(typeSolver, S, T.asWildcard().getBoundedType()))
+                    : ReductionResult.falseResult();
+        }
+
         //   - If T is an intersection type, I1 & ... & In, the constraint reduces to the following new constraints: for
         // all i (1 ≤ i ≤ n), ‹S <: Ii›.
-        //
+        if (T instanceof ResolvedIntersectionType) {
+            return ReductionResult.withConstraints(((ResolvedIntersectionType) T)
+                    .getElements().stream()
+                            .map(element -> new TypeSubtypeOfType(typeSolver, S, element))
+                            .collect(Collectors.toList()));
+        }
 
-        throw new UnsupportedOperationException("S = " + S + ", T = " + T);
+        return ReductionResult.falseResult();
     }
 
     @Override

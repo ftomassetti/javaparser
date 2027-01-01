@@ -24,7 +24,8 @@ package com.github.javaparser.symbolsolver.resolution.typeinference.bounds;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.Bound;
 import com.github.javaparser.symbolsolver.resolution.typeinference.InferenceVariable;
-import com.github.javaparser.symbolsolver.resolution.typeinference.InferenceVariableSubstitution;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -44,13 +45,10 @@ public class CapturesBound extends Bound {
     }
 
     @Override
-    public boolean isSatisfied(InferenceVariableSubstitution inferenceVariableSubstitution) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
     public Set<InferenceVariable> usedInferenceVariables() {
-        throw new UnsupportedOperationException();
+        Set<InferenceVariable> variables = new LinkedHashSet<>(inferenceVariables);
+        typesOrWildcards.forEach(type -> variables.addAll(TypeHelper.usedInferenceVariables(type)));
+        return variables;
     }
 
     public List<InferenceVariable> getInferenceVariables() {

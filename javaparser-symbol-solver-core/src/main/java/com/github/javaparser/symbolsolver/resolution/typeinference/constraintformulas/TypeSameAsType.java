@@ -23,9 +23,11 @@ package com.github.javaparser.symbolsolver.resolution.typeinference.constraintfo
 
 import static com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper.isProperType;
 
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.resolution.typeinference.BoundSet;
 import com.github.javaparser.symbolsolver.resolution.typeinference.ConstraintFormula;
+import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import com.github.javaparser.symbolsolver.resolution.typeinference.bounds.SameAsBound;
 import java.util.List;
 
@@ -38,7 +40,10 @@ public class TypeSameAsType extends ConstraintFormula {
     private ResolvedType S;
     private ResolvedType T;
 
-    public TypeSameAsType(ResolvedType s, ResolvedType t) {
+    private TypeSolver typeSolver;
+
+    public TypeSameAsType(TypeSolver typeSolver, ResolvedType s, ResolvedType t) {
+        this.typeSolver = typeSolver;
         S = s;
         T = t;
     }
@@ -95,7 +100,7 @@ public class TypeSameAsType extends ConstraintFormula {
                 List<ResolvedType> Bs = S.asReferenceType().typeParametersValues();
                 List<ResolvedType> As = T.asReferenceType().typeParametersValues();
                 for (int i = 0; i < Bs.size(); i++) {
-                    res = res.withConstraint(new TypeSameAsType(Bs.get(i), As.get(i)));
+                    res = res.withConstraint(new TypeSameAsType(typeSolver, Bs.get(i), As.get(i)));
                 }
                 return res;
             }
@@ -104,7 +109,9 @@ public class TypeSameAsType extends ConstraintFormula {
 
             if (S.isArray() && T.isArray()) {
                 return ReductionResult.oneConstraint(new TypeSameAsType(
-                        S.asArrayType().getComponentType(), T.asArrayType().getComponentType()));
+                        typeSolver,
+                        S.asArrayType().getComponentType(),
+                        T.asArrayType().getComponentType()));
             }
 
             // - Otherwise, the constraint reduces to false.
@@ -130,8 +137,21 @@ public class TypeSameAsType extends ConstraintFormula {
         // - If S has the form ? super S' and T has the form ? super T', the constraint reduces to ‹S' = T'›.
         //
         // - Otherwise, the constraint reduces to false.
-
-        throw new UnsupportedOperationException();
+        if (!S.isWildcard() || !T.isWildcard()) {
+            return ReductionResult.falseResult();
+        }
+        if (S.asWildcard().isSuper() || T.asWildcard().isSuper()) {
+            return S.asWildcard().isSuper() && T.asWildcard().isSuper()
+                    ? ReductionResult.oneConstraint(new TypeSameAsType(
+                            typeSolver,
+                            S.asWildcard().getBoundedType(),
+                            T.asWildcard().getBoundedType()))
+                    : ReductionResult.falseResult();
+        }
+        return ReductionResult.oneConstraint(new TypeSameAsType(
+                typeSolver,
+                TypeHelper.upperBoundOfWildcard(S.asWildcard(), typeSolver),
+                TypeHelper.upperBoundOfWildcard(T.asWildcard(), typeSolver)));
     }
 
     @Override
