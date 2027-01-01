@@ -194,6 +194,7 @@ public class TypeInference {
         private final List<Site> sites = new ArrayList<>();
         private final Deque<FunctionalArgument> functionalArguments = new ArrayDeque<>();
         private BoundSet bounds = BoundSet.empty();
+        private final ThrownExceptions thrownExceptions = new ThrownExceptions(typeSolver);
         /** Whether the inference only says if a method is applicable: nothing is recorded on the lambdas. */
         private boolean forApplicability;
 
@@ -563,6 +564,40 @@ public class TypeInference {
             } else {
                 constrain((MethodReferenceExpr) argument.expression, Ps, R);
             }
+            if (!forApplicability) {
+                constrainThrown(argument.expression, function.get());
+            }
+        }
+
+        /**
+         * ‹expression →throws T› (§18.2.5): each checked exception that the body of the lambda can throw, or that
+         * the method of the reference declares, is a subtype of the inference variables of the throws clause of
+         * the function type, unless a proper type of that clause allows it. Each of these variables gets the
+         * bound throws α.
+         */
+        private void constrainThrown(Expression expression, FunctionType function) {
+            List<ResolvedType> Es = function.getThrownTypes().stream()
+                    .filter(type -> !TypeHelper.isProperType(type))
+                    .collect(Collectors.toList());
+            // the types of the parameters of the function type are known first
+            Optional<List<ResolvedType>> parameterTypes =
+                    Es.isEmpty() ? Optional.empty() : resolved(function.getParameterTypes());
+            if (!parameterTypes.isPresent()) {
+                return;
+            }
+            List<ResolvedType> thrown = expression instanceof LambdaExpr
+                    ? thrownExceptions.of((LambdaExpr) expression)
+                    : thrownExceptions.of((MethodReferenceExpr) expression, parameterTypes.get());
+            for (ResolvedType X : thrown) {
+                boolean isAllowed = function.getThrownTypes().stream()
+                        .anyMatch(E -> TypeHelper.isProperType(E) && TypeHelper.isSubtype(X, E));
+                if (!isAllowed) {
+                    Es.forEach(E -> bounds = incorporated(new TypeSubtypeOfType(typeSolver, X, E)));
+                }
+            }
+            Es.stream()
+                    .filter(ResolvedType::isInferenceVariable)
+                    .forEach(E -> bounds = bounds.withBound(new ThrowsBound((InferenceVariable) E)));
         }
 
         /** A lambda, for a function type with parameter types Ps and return type R (§18.2.1, §18.5.2.2). */
@@ -844,20 +879,47 @@ public class TypeInference {
 
     /**
      * The type whose function type a lambda has to match, when the target type has wildcards (§9.9): each wildcard
-     * is replaced by its bound.
+     * is replaced by its bound, and an unbounded one by the bound of its type parameter.
      */
     public ResolvedType groundType(ResolvedType type) {
         if (!type.isReferenceType()) {
             return type;
         }
-        return type.asReferenceType().transformTypeParameters(typeArgument -> {
+        List<ResolvedTypeParameterDeclaration> typeParameters = type.asReferenceType()
+                .getTypeDeclaration()
+                .map(ResolvedReferenceTypeDeclaration::getTypeParameters)
+                .orElse(Collections.emptyList());
+        List<ResolvedType> typeArguments = type.asReferenceType().typeParametersValues();
+        if (typeArguments.size() != typeParameters.size()
+                || typeArguments.stream().noneMatch(ResolvedType::isWildcard)) {
+            return type;
+        }
+        List<ResolvedType> groundTypeArguments = new ArrayList<>();
+        for (int i = 0; i < typeArguments.size(); i++) {
+            ResolvedType typeArgument = typeArguments.get(i);
             if (!typeArgument.isWildcard()) {
-                return typeArgument;
+                groundTypeArguments.add(typeArgument);
+            } else if (typeArgument.asWildcard().isBounded()) {
+                groundTypeArguments.add(typeArgument.asWildcard().getBoundedType());
+            } else {
+                groundTypeArguments.add(boundOf(typeParameters.get(i)));
             }
-            return typeArgument.asWildcard().isBounded()
-                    ? typeArgument.asWildcard().getBoundedType()
-                    : object();
-        });
+        }
+        return new ReferenceTypeImpl(type.asReferenceType().getTypeDeclaration().get(), groundTypeArguments);
+    }
+
+    /** The bound of the type parameter when it is a proper type, {@code Object} otherwise. */
+    private ResolvedType boundOf(ResolvedTypeParameterDeclaration typeParameter) {
+        List<ResolvedTypeParameterDeclaration.Bound> bounds = typeParameter.getBounds();
+        boolean hasOneProperBound = bounds.size() == 1
+                && bounds.get(0).isExtends()
+                && bounds.get(0).getType().isReferenceType()
+                && bounds.get(0)
+                        .getType()
+                        .asReferenceType()
+                        .typeParametersValues()
+                        .isEmpty();
+        return hasOneProperBound ? bounds.get(0).getType() : object();
     }
 
     /** The type with the type parameters of the method replaced by the type arguments that the call provides. */

@@ -37,10 +37,12 @@ public class FunctionType {
 
     private final List<ResolvedType> parameterTypes;
     private final ResolvedType returnType;
+    private final List<ResolvedType> thrownTypes;
 
-    private FunctionType(List<ResolvedType> parameterTypes, ResolvedType returnType) {
+    private FunctionType(List<ResolvedType> parameterTypes, ResolvedType returnType, List<ResolvedType> thrownTypes) {
         this.parameterTypes = parameterTypes;
         this.returnType = returnType;
+        this.thrownTypes = thrownTypes;
     }
 
     /** @return empty when the type is not a functional interface type */
@@ -56,7 +58,8 @@ public class FunctionType {
         return FunctionalInterfaceLogic.getFunctionalMethod(type)
                 .map(method -> new FunctionType(
                         method.getParamTypes().stream().map(asMember).collect(Collectors.toList()),
-                        asMember.apply(method.returnType())));
+                        asMember.apply(method.returnType()),
+                        method.exceptionTypes().stream().map(asMember).collect(Collectors.toList())));
     }
 
     public List<ResolvedType> getParameterTypes() {
@@ -65,5 +68,10 @@ public class FunctionType {
 
     public ResolvedType getReturnType() {
         return returnType;
+    }
+
+    /** The types of the throws clause of the function type. */
+    public List<ResolvedType> getThrownTypes() {
+        return thrownTypes;
     }
 }
